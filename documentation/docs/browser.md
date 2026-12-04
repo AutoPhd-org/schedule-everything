@@ -253,10 +253,17 @@ stays.
 To add a task to a group, click **Add a task** at the bottom of the group, type
 it, set its importance, and press **Enter**. To make it a
 [timed task](#progress-subtasks-and-timers) right away, click the clock beside
-**Add**: a **Finish by** field opens, set to 11 pm today (or 11 pm tomorrow
-once it is 11 pm or later), and you can pick another time. The form stays open
-for the next task, still timed until you click the clock again; **Esc** closes
-it. **New task** in the heading still opens the full form.
+**Add**: a **Finish by** picker opens, set to 11 pm today (or 11 pm tomorrow
+once it is 11 pm or later), and you can roll it to another time (see
+[timed tasks](#progress-subtasks-and-timers)). The form stays open for the next
+task, still timed until you click the clock again; **Esc** closes it. **New
+task** in the heading still opens the full form.
+
+To change an existing task's importance, drag the slider beside **Importance
+N/10** on its card, click along it, or focus it and use the arrow keys. The
+badge follows as you slide, and letting go saves it. The card keeps its place
+while you work. **Edit** still changes the importance along with everything
+else.
 
 ### Suggestions from your AI agent
 
@@ -379,7 +386,17 @@ A **timed task** has a time it should be finished by. Click the clock in a
 group's **Add a task** form, turn on **Timed task** in the task form (**New
 task** or **Edit**), or choose **Make it a timed task…** under a task's **More
 options**, and pick the finish time. It starts at 11 pm today, or 11 pm
-tomorrow once it is 11 pm or later. The task's card then
+tomorrow once it is 11 pm or later.
+
+The **Finish by** picker has two wheels: days on the left (**Today**,
+**Tomorrow**, then the next two months) and hours on the right. Scroll a wheel
+up or down until the day or hour you want sits in the band across the middle:
+each notch of a mouse wheel moves one row, and a trackpad or touch scrolls it
+freely and snaps to the nearest row. You can also click a row, or focus a wheel
+and use the arrow keys, **Page Up**/**Page Down**, **Home**, and **End**. The
+hour wheel sets the time on the hour; changing the day keeps the time. The
+date-and-time field under the wheels still works the old way: type in it, or
+open its calendar, to pick any day and minute, and the wheels follow. The task's card then
 shows when it is due and how long is left. **Stop timing** under **More options**
 makes it a normal task again; normal tasks never affect the timers.
 

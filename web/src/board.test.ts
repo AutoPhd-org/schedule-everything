@@ -46,6 +46,10 @@ beforeEach(() => {
     if (command === "workspace_info") return {configIds: [0], activeId: 0, mode: "p", rootDir: "/local/config"};
     if (command === "task_add") data.tasks.push(task(String(payload.description), Number(payload.priority), String(payload.type)));
     if (command === "task_delete") data.tasks = data.tasks.filter(item => item.description !== payload.description);
+    if (command === "task_update") {
+      const item = data.tasks.find(entry => entry.description === payload.originalDescription)!;
+      item.priority = Number(payload.priority);
+    }
     if (command === "task_subtasks") {
       const item = data.tasks.find(entry => entry.description === payload.description)!;
       item.subtasks = structuredClone(payload.subtasks as Subtask[]);
@@ -230,7 +234,7 @@ describe("adding a task inline", () => {
     expect(row().hidden).toBe(false);
     expect(due().required).toBe(true);
     expect(due().value).toBe("2026-10-05T23:00");
-    expect(document.activeElement).toBe(due());
+    expect(document.activeElement?.getAttribute("data-roller")).toBe("day");
     type("Evening stretch", 6);
     submit();
     await flush(); await flush();
@@ -514,6 +518,51 @@ describe("keeping the board in place", () => {
     // Reading keeps its place though its task is done; Exercise, new to the board, joins at the end.
     expect(boardGroups(later, ["3", "1", "2", "9"]).map(item => item.name)).toEqual(["Reading", "Coding", "Writing", "Retired", "Exercise"]);
     expect(boardGroups(later, null).map(item => item.name)).toEqual(["Exercise", "Coding", "Writing", "Retired"]);
+  });
+});
+
+describe("importance on a card", () => {
+  const card = (name: string) => [...root.querySelectorAll<HTMLElement>("#board-area .task-card")].find(el => el.querySelector("h4")?.textContent === name)!;
+  const slider = (name: string) => card(name).querySelector<HTMLInputElement>("input[data-importance]")!;
+  const titles = (name: string) => [...group(name).querySelectorAll(".task-card .task-title")].map(el => el.textContent);
+  const slide = (name: string, value: number, release = true) => {
+    const input = slider(name);
+    input.value = String(value);
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    if (release) input.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 300));
+
+  it("changes with the slider: the badge follows, and letting go saves it", async () => {
+    await renderApp(root, client);
+    expect(slider("Refactor parser").value).toBe("6");
+    expect(slider("Refactor parser").getAttribute("aria-label")).toBe("Importance of Refactor parser");
+    expect(titles("Coding")).toEqual(["Fix build", "Refactor parser"]);
+    slide("Refactor parser", 9, false);
+    const badge = card("Refactor parser").querySelector(".priority")!;
+    expect(badge.textContent).toContain("Importance 9/10");
+    expect(badge.classList.contains("p-high")).toBe(true);
+    expect(slider("Refactor parser").getAttribute("aria-valuetext")).toBe("Importance 9/10");
+    expect(send).not.toHaveBeenCalledWith("task_update", expect.anything());
+    slider("Refactor parser").focus();
+    slider("Refactor parser").dispatchEvent(new Event("change", {bubbles: true}));
+    // The card stays where it is, the slider still in hand; the save goes a moment later.
+    expect(titles("Coding")).toEqual(["Fix build", "Refactor parser"]);
+    expect(group("Coding").querySelector(".tg-avg, .group-count")).not.toBeNull();
+    expect(document.activeElement).toBe(slider("Refactor parser"));
+    await settle();
+    expect(send).toHaveBeenCalledWith("task_update", {originalDescription: "Refactor parser", description: "Refactor parser", priority: 9});
+    await renderApp(root, client);
+    expect(slider("Refactor parser").value).toBe("9");
+  });
+
+  it("saves nothing when let go where it started", async () => {
+    await renderApp(root, client);
+    slide("Read paper", 4, false);
+    slide("Read paper", 9);
+    await settle();
+    expect(send).not.toHaveBeenCalledWith("task_update", expect.anything());
+    expect(card("Read paper").querySelector(".priority")?.textContent).toContain("Importance 9/10");
   });
 });
 

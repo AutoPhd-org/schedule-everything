@@ -13,6 +13,7 @@
 // board under the cursor. They are placed afresh when the page is opened again (see boardOrder).
 // Rendering is pure (state in, HTML out); render.ts owns the board state and binding.
 import { ring } from "./charts";
+import { duePicker } from "./due-picker";
 import { language, locale, t, tn } from "./i18n";
 import type { BoardLayout } from "./prefs";
 import { defaultDue, dueAt, dueLabel, clockText, isOverdue, progressControl, progressOf } from "./timers";
@@ -282,7 +283,7 @@ function taskCard(task: TaskItem, index: number, position: number, now: number, 
   // Without subtasks, a button beside the slider breaks the task down; from then on the subtasks set its progress.
   const adding = writing && !writing.edit;
   const breakDown = steps.length || adding ? "" : `<button type="button" class="subtask-start" data-subtask-open="${index}" aria-label="${e(t("Add subtasks to {task}", {task: task.description}))}" title="${t("Break it into subtasks. Progress then follows them.")}">${icons.subtaskAdd}</button>`;
-  return `<div class="${classes}" style="--i:${position}" ${at !== null ? `data-at="${at}" data-kind="task"` : ""}><div class="task-main"><button type="button" class="complete-button" data-task="${index}" data-operation="deleted" aria-label="${t("Complete {task}", {task: name})}" title="${t("Complete task")}">${icons.check}</button><h4><span class="task-title">${name}</span></h4></div><div class="task-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: task.priority})}</span><span class="energy" style="--p:${task.priority / 10}" aria-hidden="true"></span><button class="text-button edit" type="button" data-task="${index}" data-operation="edit" aria-label="${t("Edit {task}", {task: name})}">${t("Edit")}</button></div>${timer}${deferred}${hooks.taskExtra?.(task, index) ?? ""}${steps.length || adding ? subtaskList(task, index, writing) : ""}<div class="task-progress-row">${progressControl(index, task, "task-progress")}${breakDown}</div><details class="task-more"><summary>${t("More options")}</summary>${timing}<button type="button" data-task="${index}" data-operation="cancelled">${t("Cancel · added by mistake")}</button><button type="button" data-task="${index}" data-operation="dropped">${t("Drop · no longer pursuing")}</button></details></div>`;
+  return `<div class="${classes}" style="--i:${position}" ${at !== null ? `data-at="${at}" data-kind="task"` : ""}><div class="task-main"><button type="button" class="complete-button" data-task="${index}" data-operation="deleted" aria-label="${t("Complete {task}", {task: name})}" title="${t("Complete task")}">${icons.check}</button><h4><span class="task-title">${name}</span></h4></div><div class="task-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: task.priority})}</span>${importanceSlider(task, index)}<button class="text-button edit" type="button" data-task="${index}" data-operation="edit" aria-label="${t("Edit {task}", {task: name})}">${t("Edit")}</button></div>${timer}${deferred}${hooks.taskExtra?.(task, index) ?? ""}${steps.length || adding ? subtaskList(task, index, writing) : ""}<div class="task-progress-row">${progressControl(index, task, "task-progress")}${breakDown}</div><details class="task-more"><summary>${t("More options")}</summary>${timing}<button type="button" data-task="${index}" data-operation="cancelled">${t("Cancel · added by mistake")}</button><button type="button" data-task="${index}" data-operation="dropped">${t("Drop · no longer pursuing")}</button></details></div>`;
 }
 
 /** A task's checklist: check a subtask off, reword it, remove it, or add another; the task's progress follows. */
@@ -297,6 +298,13 @@ function subtaskList(task: TaskItem, index: number, writing: SubtaskComposer | n
     : `<button type="button" class="subtask-add" data-subtask-open="${index}">${icons.plus}<span>${t("Add a subtask")}</span></button>`;
   const allDone = steps.length > 0 && steps.every(step => step.done);
   return `<div class="subtasks ${allDone ? "is-done" : ""}">${steps.length ? `<ul class="subtask-list" aria-label="${e(t("Subtasks of {task}", {task: task.description}))}">${items}</ul>` : ""}${field}</div>`;
+}
+
+/** A task's importance as a slider: drag it, click along it, or use the arrow keys, and the task's importance
+ *  follows (render.ts saves it once the slider is let go). */
+function importanceSlider(task: TaskItem, index: number): string {
+  const priority = Math.max(1, Math.min(10, Math.round(task.priority)));
+  return `<input type="range" class="importance-range task-importance" data-importance="${index}" min="1" max="10" step="1" value="${priority}" style="--p:${((priority - 1) / 9).toFixed(3)}" aria-label="${e(t("Importance of {task}", {task: task.description}))}" aria-valuetext="${e(t("Importance {n}/10", {n: priority}))}" title="${t("Slide to change its importance")}">`;
 }
 
 /** A folded group's suggestions: how many wait for review, as a button that opens the group to show them. */
@@ -419,7 +427,7 @@ function composer(group: TaskGroup, open: Composer | null): string {
         <button type="submit" class="composer-add" title="${t("Add task (Enter)")}">${icons.enter}<span>${t("Add")}</span></button>
         <button type="button" class="composer-close" data-compose-close aria-label="${t("Close the new task form")}" title="${t("Close (Esc)")}">${icons.close}</button>
       </div>
-      <label class="composer-due" ${timed ? "" : "hidden"}>${icons.clock}<span>${t("Finish by")}</span><input type="datetime-local" name="composerDue" value="${e(open.due ?? defaultDue(Date.now()))}" ${timed ? "required" : "disabled"}></label>
+      <div class="composer-due" ${timed ? "" : "hidden"}><p class="composer-due-label">${icons.clock}<span>${t("Finish by")}</span></p>${duePicker({name: "composerDue", value: open.due ?? defaultDue(Date.now()), disabled: !timed, required: timed})}</div>
     </form>`;
 }
 
