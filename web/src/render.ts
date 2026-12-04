@@ -14,7 +14,7 @@ import { bindCategoryPanel, bindPluginControls, bindPluginPage, bindPluginTimers
 import { loadPrefs, savePrefs, type BoardLayout, type PrefKey, type Prefs } from "./prefs";
 import { bindReminders, isReminders, remindersCard, type RemindersData, type RemindersPatch } from "./reminders";
 import { applyTheme, setThemePreference, themePreference, type ThemePreference } from "./theme";
-import { clockText, dialDash, progressOf, pruneClosed, runway, timerStrip, urgency } from "./timers";
+import { clockText, defaultDue, dialDash, progressOf, pruneClosed, runway, timerStrip, urgency } from "./timers";
 import { bindTooltips } from "./tooltip";
 import { bindTree, scrollTreeTo, treeView } from "./tree";
 import type { AiAuth, AiProvider, AiSettings, AiSuggestResult, BridgeClient, OpenIn, ConferencePayload, DailyOverview, DeadlineItem, HistoryItem, Snapshot, Subtask, SuggestionItem, SuggestionNote, TaskItem, WeeklyOverview, Workspace } from "./types";
@@ -1024,7 +1024,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     scope.querySelectorAll<HTMLButtonElement>("[data-compose]").forEach(btn => btn.onclick = () => {
       const type = btn.dataset.compose!;
       const previous = state.board.composer;
-      state.board.composer = {type, priority: previous?.type === type ? previous.priority : 5, draft: previous?.type === type ? previous.draft : ""};
+      state.board.composer = {type, priority: previous?.type === type ? previous.priority : 5, draft: previous?.type === type ? previous.draft : "", due: previous?.type === type ? previous.due ?? null : null};
       redrawBoard(s, {opening: type});
       scope.querySelector<HTMLInputElement>('form.composer [name="composerText"]')?.focus();
     });
@@ -1823,19 +1823,39 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       const composer = mine();
       if (composer) composer.priority = priority;
     });
+    // The clock makes the new task timed, finishing by 11 pm unless another time is picked.
+    const timedButton = form.querySelector<HTMLButtonElement>("[data-compose-timed]")!;
+    const dueField = form.querySelector<HTMLElement>(".composer-due")!;
+    const dueInput = form.querySelector<HTMLInputElement>('[name="composerDue"]')!;
+    const isTimed = () => timedButton.getAttribute("aria-pressed") === "true";
+    timedButton.onclick = () => {
+      const on = !isTimed();
+      if (on && !dueInput.value) dueInput.value = defaultDue(Date.now());
+      form.classList.toggle("is-timed", on);
+      timedButton.setAttribute("aria-pressed", String(on));
+      dueField.hidden = !on;
+      dueInput.disabled = !on;
+      dueInput.required = on;
+      const composer = mine();
+      if (composer) composer.due = on ? dueInput.value : null;
+      (on ? dueInput : input).focus();
+    };
+    dueInput.addEventListener("input", () => { const composer = mine(); if (composer && isTimed()) composer.due = dueInput.value; });
+    const shake = (field: HTMLInputElement) => {
+      form.classList.remove("shake");
+      void form.offsetWidth;
+      form.classList.add("shake");
+      field.focus();
+    };
     form.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); closeComposer(s); } });
     form.querySelector<HTMLButtonElement>("[data-compose-close]")!.onclick = () => closeComposer(s);
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (state.busy) return;
       const description = input.value.trim();
-      if (!description) {
-        form.classList.remove("shake");
-        void form.offsetWidth;
-        form.classList.add("shake");
-        input.focus();
-        return;
-      }
+      if (!description) { shake(input); return; }
+      const due = isTimed() ? dueInput.value : "";
+      if (isTimed() && !due) { shake(dueInput); return; }
       const priority = Number(range.value) || 5;
       const name = s.taskTypes[type] ?? groupTasks(s).find(group => group.id === type)?.name ?? t("this group");
       const existing = s.tasks.find(task => task.description === description);
@@ -1843,11 +1863,11 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
         ? t("“{task}” is already on your list under {type}. Replace it with this one?", {task: description, type: s.taskTypes[existing.type] ?? existing.typeName})
         : t("“{task}” is already on your list. Replace it with this one?", {task: description});
       if (existing && !window.confirm(question)) { input.focus(); return; }
-      // Clear the field right away so the next task can be typed while this one saves.
+      // Clear the field right away so the next task can be typed while this one saves; a timed field stays timed.
       input.value = "";
-      state.board.composer = {type, priority, draft: ""};
+      state.board.composer = {type, priority, draft: "", due: due || null};
       void action(async () => {
-        try { await request("task_add", {description, priority, type, postpone: 0}); }
+        try { await request("task_add", {description, priority, type, postpone: 0, ...(due ? {due} : {})}); }
         catch (error) {
           const composer = mine();
           if (composer && !composer.draft) { composer.draft = description; if (input.isConnected && !input.value) input.value = description; }
@@ -1856,7 +1876,9 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
         state.board.added = description;
         state.board.focus = true;
         await reload({morph: !s.tasks.some(task => task.type === type)});
-        state.notice = t("Added “{task}” to {type}.", {task: description, type: name});
+        state.notice = due
+          ? t("Added “{task}” to {type}, to finish by {time}.", {task: description, type: name, time: formatDate(due, {weekday: "short", hour: "numeric", minute: "2-digit"})})
+          : t("Added “{task}” to {type}.", {task: description, type: name});
       });
     });
   }
@@ -2336,7 +2358,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     const offer = task ? undefined : options.suggestion;
     const draft = task ?? offer;
     const timed = options.timed ?? !!draft?.due;
-    const timer = `<fieldset class="timed-field ${timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="timed" ${timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Timed task")}</strong><small>${t("Set when it should be finished. Due by tonight, it gets a timer above the board.")}</small></span></label><label class="timed-due">${t("Finish by")}<input type="datetime-local" name="due" value="${e(draft?.due ?? defaultDue())}" ${timed ? "required" : "disabled"}></label></fieldset>`;
+    const timer = `<fieldset class="timed-field ${timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="timed" ${timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Timed task")}</strong><small>${t("Set when it should be finished. Due by tonight, it gets a timer above the board.")}</small></span></label><label class="timed-due">${t("Finish by")}<input type="datetime-local" name="due" value="${e(draft?.due ?? defaultDue(Date.now()))}" ${timed ? "required" : "disabled"}></label></fieldset>`;
     const why = offer ? `<p class="dialog-suggestion">${icons.spark}<span>${suggestedBy(offer)}</span></p>` : "";
     dialog(task ? t("Edit task") : offer ? t("Adjust, then add it") : t("A new thing to work on"), `${why}<label>${t("Task")}<textarea class="task-text" name="description" rows="1" required maxlength="500">${e(draft?.description ?? "")}</textarea></label>${field("priority", t("Importance · 1 to 10"), "number", String(draft?.priority ?? 5), 'required min="1" max="10"')}<label>${t("Task type")}<select name="type">${typeOptions(state.snapshot!, draft?.type)}</select></label>${timer}`, async data => {
       const due = data.get("timed") ? String(data.get("due") ?? "") : "";
@@ -2387,13 +2409,6 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     return offer.reason ? t("Suggested by <b>{agent}</b>: {reason}", vars) : t("Suggested by <b>{agent}</b>.", vars);
   }
   /** A finish time to start from: two hours ahead, on the hour, and no later than the end of today. */
-  function defaultDue(): string {
-    const now = new Date();
-    const due = new Date(now);
-    due.setHours(now.getHours() + 2, 0, 0, 0);
-    if (isoDay(due) !== isoDay(now)) { due.setTime(now.getTime()); due.setHours(23, 59, 0, 0); }
-    return `${isoDay(due)}T${String(due.getHours()).padStart(2, "0")}:${String(due.getMinutes()).padStart(2, "0")}`;
-  }
   function deadlineDialog(deadline?: DeadlineItem) {
     const selected = deadline?.type ?? "";
     const color = deadline?.color;

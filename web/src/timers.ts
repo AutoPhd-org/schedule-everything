@@ -25,6 +25,13 @@ export function deadlineEnd(deadline: DeadlineItem): number | null {
   end.setDate(end.getDate() + 1);
   return end.getTime();
 }
+/** The finish-by time a new timed task starts with, as local `YYYY-MM-DDTHH:MM`: 11 pm today, or tomorrow at
+ *  11 pm once it is 11 pm or later. */
+export function defaultDue(now: number): string {
+  const due = new Date(now);
+  if (due.getHours() >= 23) due.setDate(due.getDate() + 1);
+  return `${isoDay(due)}T23:00`;
+}
 /** Midnight at the end of the day `now` falls in. */
 export function tonight(now: number): number {
   const end = new Date(now);

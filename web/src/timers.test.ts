@@ -1,7 +1,7 @@
 // Tests for the timers above the task board, today's and this week's timed-work bars, and task progress.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderApp } from "./render";
-import { clock, collectTimers, progressOf, pruneClosed, runway, span, timerKey, todayProgress, urgency, weekEnd, weekProgress, weekStart } from "./timers";
+import { clock, collectTimers, defaultDue, progressOf, pruneClosed, runway, span, timerKey, todayProgress, urgency, weekEnd, weekProgress, weekStart } from "./timers";
 import type { BridgeClient, DeadlineItem, Snapshot, TaskItem } from "./types";
 
 const task = (description: string, extra: Partial<TaskItem> = {}): TaskItem =>
@@ -31,6 +31,15 @@ const snapshot: Snapshot = {
   history: [],
   timedDone: [{description: "Morning review", type: "1", due: "2026-11-05T10:00", endedAt: "2026-11-05T09:50:00"}]
 };
+
+describe("a new timed task's finish-by time", () => {
+  it("is 11 pm today, or tomorrow at 11 pm from 11 pm on", () => {
+    expect(defaultDue(new Date(2026, 9, 5, 8, 15).getTime())).toBe("2026-10-05T23:00");
+    expect(defaultDue(new Date(2026, 9, 5, 22, 59).getTime())).toBe("2026-10-05T23:00");
+    expect(defaultDue(new Date(2026, 9, 5, 23, 0).getTime())).toBe("2026-10-06T23:00");
+    expect(defaultDue(new Date(2026, 11, 31, 23, 40).getTime())).toBe("2027-01-01T23:00");
+  });
+});
 
 describe("which timers run", () => {
   it("times tasks due by tonight, overdue ones first, and deadlines in their last 24 hours", () => {
