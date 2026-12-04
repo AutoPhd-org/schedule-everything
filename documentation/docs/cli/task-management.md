@@ -12,7 +12,7 @@ Add a new task or update an existing one with an importance level.
 
 ### Syntax
 ```bash
-rmd add "TASK_DESCRIPTION" PRIORITY_LEVEL [TASK_TYPE] [POSTPONE_DAYS]
+rmd add "TASK_DESCRIPTION" PRIORITY_LEVEL [TASK_TYPE] [POSTPONE_DAYS] [--due [WHEN]]
 ```
 
 ### Parameters
@@ -22,6 +22,7 @@ rmd add "TASK_DESCRIPTION" PRIORITY_LEVEL [TASK_TYPE] [POSTPONE_DAYS]
 | `PRIORITY_LEVEL` | integer | Priority level from 1-10 (higher = more important) |
 | `TASK_TYPE` | integer (optional) | Task type ID as configured in `settings.toml` (e.g. 1 for "read papers", 2 for "gym work") |
 | `POSTPONE_DAYS` | integer (optional) | Number of days to postpone the daily urgent alarm (e.g. 1 for tomorrow, 2 for two days later) |
+| `--due [WHEN]` | option | Make it a [timed task](../browser.md#progress-subtasks-and-timers) with a time to finish by. `WHEN` is a time such as `17:00` (today, or tomorrow once that time has passed) or a date and time such as `2026-12-05T17:00`. Without `WHEN`, the task is due at 11 pm today, or 11 pm tomorrow once it is 11 pm or later. Put `--due` after the task, or write `--due=WHEN`, so it does not take the task's text as its time |
 
 ### Examples
 ```bash
@@ -33,7 +34,20 @@ rmd add "Go to the gym" 7 2
 
 # Add high-priority task with a specific type and alarm postponed to tomorrow
 rmd add "Biology homework" 9 1 1
+
+# A timed task due at 11 pm tonight
+rmd add "Send the slides" 8 --due
+
+# A timed task due at 5 pm (today, or tomorrow if 5 pm has passed)
+rmd add "Call the bank" 6 2 --due 17:00
+
+# A timed task due on a given day
+rmd add "Submit the report" 9 --due 2026-12-05T17:00
 ```
+
+A timed task shows its finish-by time and a timer on the
+[browser task board](../browser.md#progress-subtasks-and-timers), as if you had
+made it timed there.
 
 ### Interactive Mode
 If you run `rmd add` directly without parameters in an interactive terminal, or if you omit some parameters, the system will display a friendly **Task Creator Wizard** panel, guiding you through a couple of quick questions one by one with emojis to complete the task description, priority level, task type, and the optional **postpone days** (to make it a future task whose daily urgent alarm starts later). Press Enter at the postpone prompt to skip it and start the alarm today.

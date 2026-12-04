@@ -41,6 +41,7 @@ pub(crate) static KO_TRANSLATIONS: &[(&str, &str)] = &[
     (" (deferred today)", " (오늘 미룸)"),
     (" (in {time_until})", " ({time_until} 후)"),
     (" ({age_days} days overdue)", " ({age_days}일 지연)"),
+    (" ⏰ Finish by {due}", " ⏰ {due}까지 마치기"),
     ("Active config:", "활성 설정:"),
     ("Activity", "활동"),
     ("Afternoon", "오후"),
@@ -354,6 +355,10 @@ pub(crate) static KO_TRANSLATIONS: &[(&str, &str)] = &[
     ("❌ Error saving tasks: {e}", "❌ 할 일 저장 오류: {e}"),
     ("❌ Error stopping service: {e}", "❌ 서비스 중지 오류: {e}"),
     ("❌ Error updating: {e}", "❌ 업데이트 오류: {e}"),
+    (
+        "❌ Error: --due needs a time like 17:00, or a date and time like 2026-12-05T17:00",
+        "❌ 오류: --due에는 17:00 같은 시간이나 2026-12-05T17:00 같은 날짜와 시간이 필요해요",
+    ),
     (
         "❌ Error: Date must be in format M.D or MM.DD (e.g., 7.4 or 07.04)",
         "❌ 오류: 날짜는 M.D 또는 MM.DD 형식이어야 해요 (예: 7.4 또는 07.04)",
