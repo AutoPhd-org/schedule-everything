@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
@@ -354,9 +354,35 @@ fn run_add_wizard(console: &mut Console, task_types: &mut IndexMap<String, Strin
     true
 }
 
-/// `rmd add [task] [PRIORITY] [task_type] [postpone]`.
-pub fn add_task(task: Option<&str>, priority: Option<i64>, task_type: Option<i64>, postpone: Option<i64>) -> i32 {
-    add_task_with(&mut Console::stdout(), task, priority, task_type, postpone)
+/// The finish-by time of a task added with `rmd add --due WHEN`, as local
+/// `YYYY-MM-DDTHH:MM`. An empty `WHEN` (`--due` alone) is 11 pm today, or
+/// tomorrow once it is 11 pm or later, as in the browser; a time like `17:00`
+/// is today, or tomorrow once that time has come; a date and time like
+/// `2026-12-05T17:00` is taken as it is. `None` when `WHEN` is none of these.
+pub fn resolve_due(when: &str, now: NaiveDateTime) -> Option<String> {
+    let when = when.trim();
+    let at = |time: NaiveTime| {
+        let day = if time <= now.time() { now.date() + Duration::days(1) } else { now.date() };
+        day.and_time(time).format("%Y-%m-%dT%H:%M").to_string()
+    };
+    if when.is_empty() {
+        return Some(at(NaiveTime::from_hms_opt(23, 0, 0)?));
+    }
+    if let Ok(time) = NaiveTime::parse_from_str(when, "%H:%M") {
+        return Some(at(time));
+    }
+    crate::suggestions::parse_due(when).ok()
+}
+
+/// `rmd add [--due [WHEN]] [task] [PRIORITY] [task_type] [postpone]`.
+pub fn add_task(
+    task: Option<&str>,
+    priority: Option<i64>,
+    task_type: Option<i64>,
+    postpone: Option<i64>,
+    due: Option<&str>,
+) -> i32 {
+    add_task_with(&mut Console::stdout(), task, priority, task_type, postpone, due)
 }
 
 /// [`add_task`] writing to a given console.
@@ -366,7 +392,17 @@ pub fn add_task_with(
     priority: Option<i64>,
     task_type: Option<i64>,
     postpone: Option<i64>,
+    due: Option<&str>,
 ) -> i32 {
+    // A finish-by time that cannot be read fails before the wizard asks anything.
+    let due = match due.map(|when| resolve_due(when, crate::clock::now())) {
+        None => None,
+        Some(Some(due)) => Some(due),
+        Some(None) => {
+            console.println(&t("❌ Error: --due needs a time like 17:00, or a date and time like 2026-12-05T17:00"));
+            return 1;
+        }
+    };
     let mut task_types = load_task_types();
     let mut input = AddInput { description: task.map(str::to_string), priority, task_type, postpone };
 
@@ -428,11 +464,17 @@ pub fn add_task_with(
     if let Some(alarm_from) = &alarm_from {
         new_task.insert("alarm_from".into(), Value::String(alarm_from.clone()));
     }
+    if let Some(due) = &due {
+        new_task.insert("due".into(), Value::String(due.clone()));
+    }
     let new_task = Value::Object(new_task);
-    let suffix = alarm_from
+    let mut suffix = alarm_from
         .as_ref()
         .map(|a| tf(" (Daily urgent alarm postponed until {alarm_from})", &[("alarm_from", a)]))
         .unwrap_or_default();
+    if let Some(due) = &due {
+        suffix.push_str(&tf(" ⏰ Finish by {due}", &[("due", &due.replacen('T', " ", 1))]));
+    }
 
     let action_message = match existing {
         Some(index) => {
@@ -867,7 +909,7 @@ mod tests {
     fn add_task_saves_and_logs() {
         let env = env_with(json!([]));
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(7), None, None), 0);
+        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(7), None, None, None), 0);
         assert_eq!(console.output(), "✅ Task 'Complete project' added successfully with priority 7!\n");
         assert_eq!(saved_tasks(&env), vec![json!({"description": "Complete project", "priority": 7, "type": "1"})]);
         assert_eq!(logged_actions(&env), ["added"]);
@@ -877,10 +919,60 @@ mod tests {
     }
 
     #[test]
+    fn due_times_default_to_11_pm_and_roll_over_to_tomorrow() {
+        let at = |text: &str| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").unwrap();
+        let morning = at("2026-04-08T09:00");
+        assert_eq!(resolve_due("", morning).as_deref(), Some("2026-04-08T23:00"));
+        assert_eq!(resolve_due("", at("2026-04-08T22:59")).as_deref(), Some("2026-04-08T23:00"));
+        assert_eq!(resolve_due("", at("2026-04-08T23:00")).as_deref(), Some("2026-04-09T23:00"));
+        assert_eq!(resolve_due(" 17:30 ", morning).as_deref(), Some("2026-04-08T17:30"));
+        assert_eq!(resolve_due("9:00", morning).as_deref(), Some("2026-04-09T09:00"));
+        assert_eq!(resolve_due("08:15", at("2026-12-31T20:00")).as_deref(), Some("2027-01-01T08:15"));
+        assert_eq!(resolve_due("2026-04-10T17:00", morning).as_deref(), Some("2026-04-10T17:00"));
+        assert_eq!(resolve_due("2026-04-01 08:00", morning).as_deref(), Some("2026-04-01T08:00"));
+        for bad in ["tonight", "25:00", "2026-04-10", "5pm"] {
+            assert_eq!(resolve_due(bad, morning), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn add_task_with_a_finish_by_time() {
+        let env = env_with(json!([]));
+        let mut console = quiet();
+        assert_eq!(add_task_with(&mut console, Some("Send slides"), Some(7), None, None, Some("")), 0);
+        assert_eq!(
+            console.output(),
+            "✅ Task 'Send slides' added successfully with priority 7! ⏰ Finish by 2026-04-08 23:00\n"
+        );
+        let mut console = quiet();
+        assert_eq!(add_task_with(&mut console, Some("Call bank"), Some(5), Some(2), Some(1), Some("16:00")), 0);
+        assert_eq!(
+            saved_tasks(&env),
+            vec![
+                json!({"description": "Send slides", "priority": 7, "type": "1", "due": "2026-04-08T23:00"}),
+                json!({"description": "Call bank", "priority": 5, "type": "2", "alarm_from": "2026-04-09", "due": "2026-04-08T16:00"}),
+            ]
+        );
+        assert!(
+            console
+                .output()
+                .ends_with("(Daily urgent alarm postponed until 2026-04-09) ⏰ Finish by 2026-04-08 16:00\n")
+        );
+
+        let mut console = quiet();
+        assert_eq!(add_task_with(&mut console, Some("Nope"), Some(5), None, None, Some("soon")), 1);
+        assert_eq!(
+            console.output(),
+            "❌ Error: --due needs a time like 17:00, or a date and time like 2026-12-05T17:00\n"
+        );
+        assert_eq!(saved_tasks(&env).len(), 2);
+    }
+
+    #[test]
     fn add_task_with_type_and_postpone() {
         let env = env_with(json!([]));
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("Workout"), Some(6), Some(2), Some(2)), 0);
+        assert_eq!(add_task_with(&mut console, Some("Workout"), Some(6), Some(2), Some(2), None), 0);
         assert_eq!(
             console.output(),
             "✅ Task 'Workout' added successfully with priority 6! (Daily urgent alarm postponed until 2026-04-10)\n"
@@ -890,7 +982,7 @@ mod tests {
             vec![json!({"description": "Workout", "priority": 6, "type": "2", "alarm_from": "2026-04-10"})]
         );
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("Now"), Some(6), Some(2), Some(0)), 0);
+        assert_eq!(add_task_with(&mut console, Some("Now"), Some(6), Some(2), Some(0), None), 0);
         assert!(saved_tasks(&env)[1].get("alarm_from").is_none());
     }
 
@@ -901,7 +993,7 @@ mod tests {
             {"description": "Review code", "priority": 3}
         ]));
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(9), None, None), 0);
+        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(9), None, None, None), 0);
         assert_eq!(console.output(), "✅ Task 'Complete project' updated! Priority changed from 5 to 9\n");
         let tasks = saved_tasks(&env);
         assert_eq!(tasks.len(), 2);
@@ -920,11 +1012,11 @@ mod tests {
             (5, Some(-1), "❌ Error: Postpone days must be a non-negative integer\n"),
         ] {
             let mut console = quiet();
-            assert_eq!(add_task_with(&mut console, Some("x"), Some(priority), None, postpone), 1);
+            assert_eq!(add_task_with(&mut console, Some("x"), Some(priority), None, postpone, None), 1);
             assert_eq!(console.output(), message);
         }
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("x"), Some(5), Some(9), None), 1);
+        assert_eq!(add_task_with(&mut console, Some("x"), Some(5), Some(9), None, None), 1);
         assert_eq!(console.output(), "❌ Error: Invalid task type. Choose from: 1, 2, 3, 4\n");
         assert_eq!(saved_tasks(&env), Vec::<Value>::new());
     }
@@ -933,10 +1025,10 @@ mod tests {
     fn add_task_missing_arguments_without_terminal() {
         let _env = env_with(json!([]));
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 1);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 1);
         assert_eq!(console.output(), "❌ Error: the following arguments are required: task, PRIORITY\n");
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("x"), None, None, None), 1);
+        assert_eq!(add_task_with(&mut console, Some("x"), None, None, None, None), 1);
         assert_eq!(console.output(), "❌ Error: the following arguments are required: PRIORITY\n");
     }
 
@@ -944,14 +1036,14 @@ mod tests {
     fn add_task_shows_list_only_when_enabled() {
         let env = env_with(json!([]));
         let mut console = quiet();
-        add_task_with(&mut console, Some("Quiet"), Some(7), None, None);
+        add_task_with(&mut console, Some("Quiet"), Some(7), None, None, None);
         assert!(!console.output().contains("Current Task List"));
         env.write(
             "user_config_0/settings.toml",
             &SETTINGS.replace("[settings]\n", "[settings]\nshow_tasks_after_change = true\n"),
         );
         let mut console = quiet();
-        add_task_with(&mut console, Some("Loud"), Some(7), None, None);
+        add_task_with(&mut console, Some("Loud"), Some(7), None, None, None);
         assert!(console.output().contains("Current Task List"));
         assert!(console.output().contains("Total tasks: 2"));
     }
@@ -964,7 +1056,7 @@ mod tests {
     fn wizard_prompts_for_missing_values() {
         let env = env_with(json!([]));
         let mut console = Console::capture(80).with_inputs(answers(&["Buy groceries", "5", "2", ""]));
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(saved_tasks(&env), vec![json!({"description": "Buy groceries", "priority": 5, "type": "2"})]);
         let output = console.output();
         assert!(output.contains("✨ Task Creator Wizard ✨"));
@@ -972,7 +1064,7 @@ mod tests {
         assert!(output.contains("  1. read papers\n"));
 
         let mut console = Console::capture(80).with_inputs(answers(&["8", "1", ""]));
-        assert_eq!(add_task_with(&mut console, Some("Study science"), None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, Some("Study science"), None, None, None, None), 0);
         assert_eq!(saved_tasks(&env)[1], json!({"description": "Study science", "priority": 8, "type": "1"}));
         assert!(console.output().contains("Task: Study science"));
     }
@@ -992,7 +1084,7 @@ mod tests {
             "-2",
             "3",
         ]));
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(
             saved_tasks(&env),
             vec![json!({"description": "Valid Task", "priority": 6, "type": "3", "alarm_from": "2026-04-11"})]
@@ -1010,7 +1102,7 @@ mod tests {
     fn wizard_cancel_returns_1() {
         let env = env_with(json!([]));
         let mut console = Console::capture(80).with_inputs([Err(PromptError::Interrupted)]);
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 1);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 1);
         assert!(console.output().ends_with("\n👋 Operation cancelled. Have a great day! ✨\n"));
         assert_eq!(env.read("tasks/tasks.json"), "[]");
     }
@@ -1019,7 +1111,7 @@ mod tests {
     fn wizard_creates_a_new_task_type() {
         let env = env_with(json!([]));
         let mut console = Console::capture(80).with_inputs(answers(&["Write novel", "7", "5", "writing", ""]));
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(saved_tasks(&env)[0]["type"], "5");
         let settings = ScheduleConfig::load_active().unwrap();
         assert_eq!(settings.task_type_names()["5"], "writing");
@@ -1029,7 +1121,7 @@ mod tests {
         // An empty or duplicate name is asked again.
         let mut console =
             Console::capture(80).with_inputs(answers(&["Read book", "5", "6", "", "coding", "reading", ""]));
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(saved_tasks(&env)[1]["type"], "6");
         assert!(console.output().contains("Task type name can't be empty"));
         assert!(console.output().contains("A task type with that name already exists"));
@@ -1047,7 +1139,7 @@ mod tests {
             Ok(String::new()),
         ];
         let mut console = Console::capture(80).with_inputs(inputs);
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(saved_tasks(&env)[0]["type"], "2");
         assert!(!ScheduleConfig::load_active().unwrap().task_type_names().contains_key("7"));
     }
@@ -1057,7 +1149,7 @@ mod tests {
         let env = env_with(json!([]));
         std::fs::remove_file(env.root().join("user_config_0/settings.toml")).unwrap();
         let mut console = Console::capture(80).with_inputs(answers(&["Sketch", "5", "9", "drawing", ""]));
-        assert_eq!(add_task_with(&mut console, None, None, None, None), 0);
+        assert_eq!(add_task_with(&mut console, None, None, None, None, None), 0);
         assert_eq!(saved_tasks(&env)[0]["type"], "9");
         assert!(console.output().contains("Could not save the new task type to settings.toml"));
     }
@@ -1290,7 +1382,7 @@ mod tests {
             return;
         }
         let mut console = quiet();
-        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(5), None, None), 1);
+        assert_eq!(add_task_with(&mut console, Some("Complete project"), Some(5), None, None, None), 1);
         assert!(console.output().starts_with("❌ Error saving task: "));
         let mut console = quiet();
         assert_eq!(delete_task_with(&mut console, &strings(&["Task 1", "Task 3"])), 1);

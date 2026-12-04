@@ -35,6 +35,7 @@ pub(crate) static ZH_TRANSLATIONS: &[(&str, &str)] = &[
     (" (deferred today)", " (今天已延期)"),
     (" (in {time_until})", " (在 {time_until} 后)"),
     (" ({age_days} days overdue)", " (逾期 {age_days} 天)"),
+    (" ⏰ Finish by {due}", " ⏰ 截止时间 {due}"),
     ("Active config:", "当前活动配置："),
     ("Activity", "活动"),
     ("Afternoon", "下午"),
@@ -330,6 +331,10 @@ pub(crate) static ZH_TRANSLATIONS: &[(&str, &str)] = &[
     ("❌ Error saving tasks: {e}", "❌ 保存任务错误：{e}"),
     ("❌ Error stopping service: {e}", "❌ 停止服务错误：{e}"),
     ("❌ Error updating: {e}", "❌ 更新错误：{e}"),
+    (
+        "❌ Error: --due needs a time like 17:00, or a date and time like 2026-12-05T17:00",
+        "❌ 错误：--due 需要一个时间（如 17:00），或日期加时间（如 2026-12-05T17:00）",
+    ),
     (
         "❌ Error: Date must be in format M.D or MM.DD (e.g., 7.4 or 07.04)",
         "❌ 错误：日期格式必须为 M.D 或 MM.DD (例如 7.4 或 07.04)",

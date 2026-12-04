@@ -41,6 +41,7 @@ pub(crate) static ES_TRANSLATIONS: &[(&str, &str)] = &[
     (" (deferred today)", " (pospuesta hoy)"),
     (" (in {time_until})", " (en {time_until})"),
     (" ({age_days} days overdue)", " ({age_days} días de retraso)"),
+    (" ⏰ Finish by {due}", " ⏰ Terminar antes de {due}"),
     ("Active config:", "Configuración activa:"),
     ("Activity", "Actividad"),
     ("Afternoon", "Tarde"),
@@ -381,6 +382,10 @@ pub(crate) static ES_TRANSLATIONS: &[(&str, &str)] = &[
     ("❌ Error saving tasks: {e}", "❌ Error al guardar las tareas: {e}"),
     ("❌ Error stopping service: {e}", "❌ Error al detener el servicio: {e}"),
     ("❌ Error updating: {e}", "❌ Error al actualizar: {e}"),
+    (
+        "❌ Error: --due needs a time like 17:00, or a date and time like 2026-12-05T17:00",
+        "❌ Error: --due necesita una hora como 17:00, o una fecha y hora como 2026-12-05T17:00",
+    ),
     (
         "❌ Error: Date must be in format M.D or MM.DD (e.g., 7.4 or 07.04)",
         "❌ Error: la fecha debe tener el formato M.D o MM.DD (p. ej., 7.4 o 07.04)",

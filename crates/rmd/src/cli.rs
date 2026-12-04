@@ -264,6 +264,9 @@ pub struct AddArgs {
     /// Optional days to postpone daily urgent alarms (e.g., 1 for tomorrow, 2 for two days later)
     #[arg(value_name = "postpone", value_parser = parse_int)]
     pub postpone: Option<i64>,
+    /// Make it a timed task, to finish by WHEN: a time like 17:00 (today, or tomorrow once it has passed) or a date and time like 2026-12-05T17:00. Without WHEN, 11 pm today (tomorrow from 11 pm on)
+    #[arg(long, value_name = "WHEN", num_args = 0..=1, default_missing_value = "")]
+    pub due: Option<String>,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -574,6 +577,12 @@ fn positional_usage(arg: &Arg) -> String {
     }
 }
 
+/// An option's value as argparse shows it: `WHEN`, or `[WHEN]` when it may be left out.
+fn option_value(arg: &Arg) -> String {
+    let value = metavar(arg);
+    if arg.get_num_args().is_some_and(|n| n.min_values() == 0) { format!("[{value}]") } else { value }
+}
+
 /// First option string with its value, as in the usage line (`-t TASK_TYPE`).
 fn option_usage(arg: &Arg) -> String {
     let flag = match (arg.get_short(), arg.get_long()) {
@@ -581,7 +590,7 @@ fn option_usage(arg: &Arg) -> String {
         (None, Some(long)) => format!("--{long}"),
         (None, None) => arg.get_id().to_string(),
     };
-    if takes_value(arg) { format!("{flag} {}", metavar(arg)) } else { flag }
+    if takes_value(arg) { format!("{flag} {}", option_value(arg)) } else { flag }
 }
 
 /// Help invocation of an option (`-t TASK_TYPE, --type TASK_TYPE`).
@@ -594,7 +603,7 @@ fn option_invocation(arg: &Arg) -> String {
         parts.push(format!("--{long}"));
     }
     if takes_value(arg) {
-        let value = metavar(arg);
+        let value = option_value(arg);
         parts = parts.into_iter().map(|p| format!("{p} {value}")).collect();
     }
     parts.join(", ")
@@ -1076,7 +1085,7 @@ fn dispatch(command: Command) -> i32 {
                 None
             },
         }),
-        Command::Add(a) => tasks::add_task(a.task.as_deref(), a.priority, a.task_type, a.postpone),
+        Command::Add(a) => tasks::add_task(a.task.as_deref(), a.priority, a.task_type, a.postpone, a.due.as_deref()),
         Command::Rm(a) => tasks::delete_task(&a.tasks),
         Command::Cancel(a) => tasks::cancel_task(&a.tasks),
         Command::Drop(a) => tasks::drop_task(&a.tasks),
@@ -1161,16 +1170,31 @@ mod tests {
                 task: Some("Write slides".into()),
                 priority: Some(7),
                 task_type: None,
-                postpone: None
+                postpone: None,
+                due: None
             })
         );
         assert_eq!(
             parse_ok(&["add", "x", "5", "4", "-2"]),
-            Command::Add(AddArgs { task: Some("x".into()), priority: Some(5), task_type: Some(4), postpone: Some(-2) })
+            Command::Add(AddArgs {
+                task: Some("x".into()),
+                priority: Some(5),
+                task_type: Some(4),
+                postpone: Some(-2),
+                due: None
+            })
         );
+        // `--due` alone asks for the default time; with a value, that time.
+        let due = |args: &[&str]| match parse_ok(args) {
+            Command::Add(AddArgs { due, .. }) => due,
+            other => panic!("expected add, got {other:?}"),
+        };
+        assert_eq!(due(&["add", "x", "5", "--due"]), Some(String::new()));
+        assert_eq!(due(&["add", "x", "5", "--due", "17:00"]), Some("17:00".into()));
+        assert_eq!(due(&["add", "--due=2026-12-05T17:00", "x", "5"]), Some("2026-12-05T17:00".into()));
         assert_eq!(
             parse_ok(&["add"]),
-            Command::Add(AddArgs { task: None, priority: None, task_type: None, postpone: None })
+            Command::Add(AddArgs { task: None, priority: None, task_type: None, postpone: None, due: None })
         );
         assert_eq!(
             parse_ok(&["rm", "1", "-1", "Call"]),
@@ -1351,11 +1375,11 @@ mod tests {
         let _env = TestEnv::new();
         assert_eq!(
             error_message(&["add", "x", "11"]),
-            "usage: rmd add [-h] [task] [PRIORITY] [task_type] [postpone]\nrmd add: error: argument PRIORITY: invalid choice: '11' (choose from 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)"
+            "usage: rmd add [-h] [--due [WHEN]] [task] [PRIORITY] [task_type] [postpone]\nrmd add: error: argument PRIORITY: invalid choice: '11' (choose from 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)"
         );
         assert_eq!(
             error_message(&["add", "x", "abc"]),
-            "usage: rmd add [-h] [task] [PRIORITY] [task_type] [postpone]\nrmd add: error: argument PRIORITY: invalid int value: 'abc'"
+            "usage: rmd add [-h] [--due [WHEN]] [task] [PRIORITY] [task_type] [postpone]\nrmd add: error: argument PRIORITY: invalid int value: 'abc'"
         );
         assert_eq!(
             error_message(&["sync", "--json", "--clear"]),
@@ -1414,7 +1438,7 @@ mod tests {
         let add = help_text(&["add"]);
         assert_eq!(
             add,
-            "usage: rmd add [-h] [task] [PRIORITY] [task_type] [postpone]\n\nAdd a task to your task list with a priority level.\n\npositional arguments:\n  task        Description of the task (e.g., 'biology homework')\n  PRIORITY    Priority level 1-10 (higher = more important)\n  task_type   Task type ID (e.g., 1 for 'read papers')\n  postpone    Optional days to postpone daily urgent alarms (e.g., 1 for\n              tomorrow, 2 for two days later)\n\noptions:\n  -h, --help  show this help message and exit\n"
+            "usage: rmd add [-h] [--due [WHEN]] [task] [PRIORITY] [task_type] [postpone]\n\nAdd a task to your task list with a priority level.\n\npositional arguments:\n  task          Description of the task (e.g., 'biology homework')\n  PRIORITY      Priority level 1-10 (higher = more important)\n  task_type     Task type ID (e.g., 1 for 'read papers')\n  postpone      Optional days to postpone daily urgent alarms (e.g., 1 for\n                tomorrow, 2 for two days later)\n\noptions:\n  -h, --help    show this help message and exit\n  --due [WHEN]  Make it a timed task, to finish by WHEN: a time like 17:00\n                (today, or tomorrow once it has passed) or a date and time\n                like 2026-12-05T17:00. Without WHEN, 11 pm today (tomorrow\n                from 11 pm on)\n"
         );
         assert_eq!(
             help_text(&["ddl", "add"]),

@@ -338,7 +338,7 @@ fill. A plan changes only today; your weekly files never change.
 | `rmd web [--port N] [--no-open] [--phone \| --no-phone]` | Open the browser workspace, reusing a running server and its tab; `--phone` lets your phone use it too |
 | `rmd serve [--port N]` · `rmd state` | Run the workspace server in the foreground (LaunchX runs this), or print everything the workspace shows as JSON |
 | `rmd status [-v]` | What is happening now and next, with today's planned task titles |
-| `rmd add "task" 8 [type] [days]` | Add a task with importance 1–10, an optional type ID, and optionally postpone its urgent alarms by some days |
+| `rmd add "task" 8 [type] [days] [--due [WHEN]]` | Add a task with importance 1–10, an optional type ID, and optionally postpone its urgent alarms by some days. `--due` makes it timed: by 11 pm tonight, or by `WHEN` (`17:00` or `2026-12-05T17:00`) |
 | `rmd ls [-t TYPE]` | List tasks by importance, optionally of one type |
 | `rmd rm` · `rmd cancel` · `rmd drop` | Remove tasks by description or ID: finished (counts as done), added by mistake, or given up |
 | `rmd history [n]` | Recent finished, cancelled, and dropped tasks |
