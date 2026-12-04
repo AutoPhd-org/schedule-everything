@@ -976,6 +976,16 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .composer-add { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px 0 10px; border: 0; border-radius: 999px; background: var(--grad); color: var(--on-grad); font-size: 12px; font-weight: 700; box-shadow: 0 8px 16px -10px var(--accent); transition: transform .3s var(--spring), box-shadow .3s; }
 .composer-add svg { width: 15px; height: 15px; }
 .composer-add:hover { transform: translateY(-1px); box-shadow: 0 12px 20px -10px var(--accent); }
+/* The clock makes the new task timed; its finish-by time then shows on a row of its own. */
+.composer-timed { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .4s var(--spring); }
+.composer-timed svg { width: 15px; height: 15px; }
+.composer-timed:hover { background: var(--surface-alt); color: var(--text); transform: rotate(-12deg); }
+.composer-timed[aria-pressed="true"] { background: color-mix(in oklab, var(--c) 16%, var(--surface-solid)); color: var(--c); }
+.composer-due { flex-direction: row; align-items: center; gap: 7px; margin: 7px 0 0; padding: 7px 0 0 4px; border-top: 1px dashed var(--line-strong); font-size: 11px; font-weight: 650; color: var(--muted); }
+.composer-due[hidden] { display: none; }
+.composer-due svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--c); }
+.composer-due span { flex-shrink: 0; }
+.composer-due input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 12px; }
 .composer-close { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .4s var(--spring); }
 .composer-close svg { width: 15px; height: 15px; }
 .composer-close:hover { background: var(--surface-alt); color: var(--text); transform: rotate(90deg); }

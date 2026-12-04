@@ -251,9 +251,12 @@ own after 10 seconds; while your pointer rests on it, or focus is inside it, it
 stays.
 
 To add a task to a group, click **Add a task** at the bottom of the group, type
-it, set its importance, and press **Enter**. The form stays open for the next
-task; **Esc** closes it. **New task** in the heading still opens the full form,
-where you can also make the task timed.
+it, set its importance, and press **Enter**. To make it a
+[timed task](#progress-subtasks-and-timers) right away, click the clock beside
+**Add**: a **Finish by** field opens, set to 11 pm today (or 11 pm tomorrow
+once it is 11 pm or later), and you can pick another time. The form stays open
+for the next task, still timed until you click the clock again; **Esc** closes
+it. **New task** in the heading still opens the full form.
 
 ### Suggestions from your AI agent
 
@@ -372,9 +375,11 @@ pencil turns it into a field where **Enter** saves the new wording and **Esc**
 keeps the old one, and **×** removes it (either way, **Undo** in the notice puts
 it back). Removing every subtask keeps the last progress as the task's own.
 
-A **timed task** has a time it should be finished by. Turn on **Timed task** in
-the task form (**New task** or **Edit**), or choose **Make it a timed task…**
-under a task's **More options**, and pick the finish time. The task's card then
+A **timed task** has a time it should be finished by. Click the clock in a
+group's **Add a task** form, turn on **Timed task** in the task form (**New
+task** or **Edit**), or choose **Make it a timed task…** under a task's **More
+options**, and pick the finish time. It starts at 11 pm today, or 11 pm
+tomorrow once it is 11 pm or later. The task's card then
 shows when it is due and how long is left. **Stop timing** under **More options**
 makes it a normal task again; normal tasks never affect the timers.
 

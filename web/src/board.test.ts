@@ -215,6 +215,49 @@ describe("adding a task inline", () => {
     expect(names().slice(0, 3)).toEqual(["Reading", "Exercise", "Coding"]);
   });
 
+  it("makes the new task timed with the clock, finishing by 11 pm unless another time is picked", async () => {
+    await renderApp(root, client);
+    compose("Exercise");
+    const clock = () => form().querySelector<HTMLButtonElement>("[data-compose-timed]")!;
+    const due = () => form().querySelector<HTMLInputElement>('[name="composerDue"]')!;
+    const row = () => form().querySelector<HTMLElement>(".composer-due")!;
+    expect(clock().getAttribute("aria-pressed")).toBe("false");
+    expect(row().hidden).toBe(true);
+    expect(due().disabled).toBe(true);
+    clock().click();
+    expect(clock().getAttribute("aria-pressed")).toBe("true");
+    expect(form().classList.contains("is-timed")).toBe(true);
+    expect(row().hidden).toBe(false);
+    expect(due().required).toBe(true);
+    expect(due().value).toBe("2026-10-05T23:00");
+    expect(document.activeElement).toBe(due());
+    type("Evening stretch", 6);
+    submit();
+    await flush(); await flush();
+    expect(send).toHaveBeenCalledWith("task_add", {description: "Evening stretch", priority: 6, type: "4", postpone: 0, due: "2026-10-05T23:00"});
+    expect(root.querySelector("#notice")?.textContent).toContain("Added “Evening stretch” to Exercise, to finish by");
+    // The form stays timed for the next task, at the time picked last.
+    expect(clock().getAttribute("aria-pressed")).toBe("true");
+    due().value = "2026-10-06T09:30"; due().dispatchEvent(new Event("input", {bubbles: true}));
+    type("Morning swim");
+    submit();
+    await flush(); await flush();
+    expect(send).toHaveBeenCalledWith("task_add", {description: "Morning swim", priority: 6, type: "4", postpone: 0, due: "2026-10-06T09:30"});
+    expect(due().value).toBe("2026-10-06T09:30");
+    // Without a time it will not add, and the clock turns it back into a normal task.
+    due().value = "";
+    type("No time");
+    submit();
+    expect(form().classList.contains("shake")).toBe(true);
+    expect(send).not.toHaveBeenCalledWith("task_add", expect.objectContaining({description: "No time"}));
+    clock().click();
+    expect(row().hidden).toBe(true);
+    expect(document.activeElement?.getAttribute("name")).toBe("composerText");
+    submit();
+    await flush(); await flush();
+    expect(send).toHaveBeenCalledWith("task_add", {description: "No time", priority: 6, type: "4", postpone: 0});
+  });
+
   it("keeps an unsent draft across redraws and closes with Escape", async () => {
     await renderApp(root, client);
     compose("Coding");

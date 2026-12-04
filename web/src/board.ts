@@ -15,14 +15,15 @@
 import { ring } from "./charts";
 import { language, locale, t, tn } from "./i18n";
 import type { BoardLayout } from "./prefs";
-import { dueAt, dueLabel, clockText, isOverdue, progressControl, progressOf } from "./timers";
+import { defaultDue, dueAt, dueLabel, clockText, isOverdue, progressControl, progressOf } from "./timers";
 import type { Snapshot, Subtask, SuggestionItem, TaskItem } from "./types";
 import { e, empty, formatDate, hash, icons, isoDay, sw, typeSwatch } from "./ui";
 import { describeLoad, workload } from "./workload";
 
 export type BoardView = "expanded" | "folded";
-/** The inline form for a new task: which group it is open in, the chosen importance, and any unsent text. */
-export type Composer = {type: string; priority: number; draft: string};
+/** The inline form for a new task: which group it is open in, the chosen importance, any unsent text, and, when
+ *  the task is to be timed, its finish-by time (local `YYYY-MM-DDTHH:MM`). */
+export type Composer = {type: string; priority: number; draft: string; due?: string | null};
 /** The subtask field open on a task (by description), with any unsent text: a new subtask, or with `edit`, new
  *  wording for the subtask at `edit.step`, whose text was `edit.text` when the field opened. */
 export type SubtaskComposer = {task: string; draft: string; edit?: {step: number; text: string}};
@@ -409,13 +410,16 @@ function groupSummary(group: TaskGroup, total: number): string {
 function composer(group: TaskGroup, open: Composer | null): string {
   if (!open) return `<button type="button" class="add-inline" data-compose="${e(group.id)}">${icons.plus}<span>${t("Add a task")}</span></button>`;
   const priority = open.priority;
-  return `<form class="composer" data-composer="${e(group.id)}" autocomplete="off">
+  const timed = !!open.due;
+  return `<form class="composer ${timed ? "is-timed" : ""}" data-composer="${e(group.id)}" autocomplete="off">
       <input name="composerText" aria-label="${t("New task in {type}", {type: e(group.name)})}" placeholder="${t("What needs doing?")}" maxlength="500" value="${e(open.draft)}" enterkeyhint="done">
       <div class="composer-row">
         <label class="composer-importance"><span>${t("Importance")}</span><input type="range" class="importance-range" name="composerPriority" min="1" max="10" step="1" value="${priority}" style="--p:${((priority - 1) / 9).toFixed(3)}" aria-label="${t("Importance, 1 to 10")}"><b>${priority}</b></label>
+        <button type="button" class="composer-timed" data-compose-timed aria-pressed="${timed}" aria-label="${t("Timed task")}" title="${t("Give it a time to finish by")}">${icons.clock}</button>
         <button type="submit" class="composer-add" title="${t("Add task (Enter)")}">${icons.enter}<span>${t("Add")}</span></button>
         <button type="button" class="composer-close" data-compose-close aria-label="${t("Close the new task form")}" title="${t("Close (Esc)")}">${icons.close}</button>
       </div>
+      <label class="composer-due" ${timed ? "" : "hidden"}>${icons.clock}<span>${t("Finish by")}</span><input type="datetime-local" name="composerDue" value="${e(open.due ?? defaultDue(Date.now()))}" ${timed ? "required" : "disabled"}></label>
     </form>`;
 }
 
