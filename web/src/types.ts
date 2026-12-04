@@ -49,6 +49,8 @@ export type SuggestionItem = {
   alarmFrom?: string | null;
   /** Why the agent suggests it, in its own words. */
   reason?: string | null;
+  /** The steps the agent broke it into, in order; each becomes a subtask once it is added. */
+  steps?: string[];
   /** Where the agent found it, such as Gmail. */
   source?: string | null;
   /** Who suggested it, such as Claude. */

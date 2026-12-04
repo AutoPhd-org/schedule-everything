@@ -243,7 +243,7 @@ rmd web --no-phone    # 关闭手机访问，并让所有手机退出登录
 | `rmd ddl` · `rmd ddl add <事件> <月.日> [--repeat weekly\|biweekly\|monthly]` · `rmd ddl rm <事件>…` | 列出、添加和删除截止日期，包括重复的截止日期 |
 | `rmd track [id…]` | 记录今天的习惯（不带 ID 时逐项询问） |
 | `rmd sync [--json \| --apply FILE \| --clear]` | 显示、保存或清除今日计划；`plan-day` 使用 `--json` 和 `--apply` |
-| `rmd suggest [ls [--json]]` · `rmd suggest add "任务" 8 [--type T] [--reason …]` · `rmd suggest rm <id>…` | 列出、添加或撤回 AI 智能体建议的任务；是否采纳由你在任务板上决定 |
+| `rmd suggest [ls [--json]]` · `rmd suggest add "任务" 8 [--type T] [--reason …] [--step …]` · `rmd suggest rm <id>…` | 列出、添加或撤回 AI 智能体建议的任务；是否采纳由你在任务板上决定 |
 | `rmd check [--dir DIR] [--json]` | 校验配置目录并给出路径 |
 | `rmd mode [j\|p]` | 查看或切换 J / P 模式 |
 | `rmd switch <n>` | 启用 `user_config_<n>` 并重载提醒 |

@@ -12,7 +12,7 @@ use crate::py::{self, Dict};
 use crate::suggestions::{
     ACCEPTED, LESS_LIKE, MORE_LIKE, PENDING, REJECTED, SuggestionError, add_note, description_of, feedback_of,
     find_pending, id_of, load_suggestions, note_row, note_rows, pending_rows, remove_note, restore_note,
-    save_suggestions, status_of,
+    save_suggestions, status_of, steps_of,
 };
 use crate::web::services::{
     WebError, WebResult, default_task_type, invalid, iso_date, load_task_types, log_task_or_error, os_error,
@@ -97,8 +97,13 @@ pub fn suggestion_accept(payload: &Dict) -> WebResult {
     };
     let alarm_from =
         suggestion.get("alarm_from").and_then(Value::as_str).filter(|date| *date > iso_date(today()).as_str());
-    // The browser turns a plugin's data into steps, such as a workout's exercises.
-    let subtasks = if payload.contains_key("subtasks") { require_subtasks(payload)? } else { Vec::new() };
+    // The suggestion's steps become subtasks. The browser sends its own list
+    // when it adds steps from a plugin's data, such as a workout's exercises.
+    let subtasks = if payload.contains_key("subtasks") {
+        require_subtasks(payload)?
+    } else {
+        steps_of(&suggestion).into_iter().map(|step| json!({"text": step, "done": false})).collect()
+    };
 
     let mut tasks = load_tasks();
     if tasks.iter().any(|task| is_task(task, &description)) {
@@ -398,6 +403,24 @@ mod tests {
         suggestion_undo(&payload(result["undo"].clone())).unwrap();
         assert_eq!(file(&env, "tasks/tasks.json").as_array().unwrap().len(), 1);
         assert!(file(&env, "tasks/suggestions.json")[0].get("accepted_as").is_none());
+    }
+
+    #[test]
+    fn steps_become_subtasks_when_accepted() {
+        let env = env();
+        let steps = vec!["Outline the talk".to_string(), "Make the slides".to_string()];
+        let id = suggest("Prepare the talk", NewSuggestion { steps: steps.clone(), ..Default::default() });
+        assert_eq!(snapshot_rows()[0]["steps"], json!(steps));
+        let result = suggestion_accept(&payload(json!({"id": id}))).unwrap();
+        let subtasks = json!([{"text": "Outline the talk", "done": false}, {"text": "Make the slides", "done": false}]);
+        assert_eq!(result["task"]["subtasks"], subtasks);
+        assert_eq!(file(&env, "tasks/tasks.json")[1]["subtasks"], subtasks);
+
+        // Subtasks the browser sends, such as a workout's exercises, replace them.
+        suggestion_undo(&payload(result["undo"].clone())).unwrap();
+        let sent = json!([{"text": "Squats", "done": false}, {"text": "Outline the talk", "done": false}]);
+        let result = suggestion_accept(&payload(json!({"id": id, "subtasks": sent}))).unwrap();
+        assert_eq!(result["task"]["subtasks"], sent);
     }
 
     #[test]

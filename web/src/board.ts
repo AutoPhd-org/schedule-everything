@@ -329,6 +329,7 @@ export function suggestionCard(item: SuggestionItem, position: number, now = Dat
       <div class="suggestion-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: item.priority})}</span>${due}${later}</div>
       ${item.reason ? `<p class="suggestion-reason">${e(item.reason)}</p>` : ""}
       ${hooks.suggestionExtra?.(item) ?? ""}
+      ${suggestionSteps(item)}
       <div class="suggestion-actions">
         <button type="button" class="suggestion-accept" data-suggestion-accept="${e(item.id)}" aria-label="${e(t("Add {task} to your tasks", {task: item.description}))}">${icons.check}<span>${t("Add to my tasks")}</span></button>
         <button type="button" class="suggestion-adjust" data-suggestion-adjust="${e(item.id)}" aria-label="${e(t("Adjust {task}, then add it", {task: item.description}))}" title="${t("Change it, then add it")}">${icons.edit}<span>${t("Adjust")}</span></button>
@@ -341,6 +342,14 @@ export function suggestionCard(item: SuggestionItem, position: number, now = Dat
       </div>
       ${writing ? feedbackForm(item, writing) : ""}
     </article>`;
+}
+
+/** The steps a suggestion comes with, drawn as the subtasks they become once it is added. */
+function suggestionSteps(item: SuggestionItem): string {
+  const steps = item.steps ?? [];
+  if (!steps.length) return "";
+  const label = tn("{count} step to check off", "{count} steps to check off", steps.length);
+  return `<div class="suggestion-steps"><p class="suggestion-steps-label">${icons.tasks}<span>${label}</span></p><ol class="suggestion-step-list" aria-label="${e(t("Steps of {task}", {task: item.description}))}">${steps.map(step => `<li class="suggestion-step"><span class="suggestion-step-box" aria-hidden="true"></span><span>${e(step)}</span></li>`).join("")}</ol></div>`;
 }
 
 /** The feedback form on a suggestion: what later suggestions should know, and whether to reject this one too. */

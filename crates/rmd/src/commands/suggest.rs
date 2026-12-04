@@ -51,6 +51,9 @@ pub fn list_command_with(console: &mut Console, json: bool) -> i32 {
         if let Some(reason) = row["reason"].as_str() {
             suggestion.push_str(&format!("\n{reason}"));
         }
+        for step in row["steps"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            suggestion.push_str(&format!("\n  ◦ {step}"));
+        }
         let from = [text(row, "agent"), text(row, "source")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
         table.add_row([
             Text::raw(&text(row, "id")),
@@ -171,6 +174,7 @@ mod tests {
             reason: Some("Asked for comments by Thursday".into()),
             source: Some("Gmail".into()),
             agent: Some("Claude".into()),
+            steps: vec!["Read the draft".into(), "Send comments".into()],
             ..new("Reply to Lee", 8)
         };
         assert_eq!(add_command_with(&mut console, &reply), 0);
@@ -188,6 +192,8 @@ mod tests {
         assert!(output.contains("Suggested tasks"));
         assert!(output.contains("Reply to Lee · Errands"));
         assert!(output.contains("Asked for comments by Thursday"));
+        assert!(output.contains("◦ Read the draft"));
+        assert!(output.contains("◦ Send comments"));
         assert!(output.contains("Claude · Gmail"));
         assert!(output.ends_with("1 waiting · accept or reject them on the task board (rmd web)\n"));
 
@@ -195,6 +201,7 @@ mod tests {
         assert_eq!(list_command_with(&mut console, true), 0);
         let context: Value = serde_json::from_str(console.output()).unwrap();
         assert_eq!(context["pending"][0]["description"], "Reply to Lee");
+        assert_eq!(context["pending"][0]["steps"], serde_json::json!(["Read the draft", "Send comments"]));
 
         let mut console = quiet();
         assert_eq!(withdraw_command_with(&mut console, &["1".to_string(), "Nope".to_string()]), 1);

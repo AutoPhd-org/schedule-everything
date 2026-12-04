@@ -1486,9 +1486,10 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
   /** Add a suggestion to the user's tasks, as it is or with `adjust` (description, priority, type, due), and greet
    *  it on the board as one of their own. The notice can take it back. */
   async function acceptSuggestion(item: SuggestionItem, adjust: Record<string, unknown> = {}) {
-    // Plugin data, such as a workout an agent planned, becomes the task's steps.
+    // The suggestion's steps become the task's subtasks, the server's to add unless plugin data, such as a workout an
+    // agent planned, brings steps of its own: then the list goes from here, the plugin's steps first.
     const steps = state.snapshot ? subtasksFor(state.snapshot, String(adjust.type ?? item.type), item.plugin) : [];
-    if (steps.length) adjust = {...adjust, subtasks: steps};
+    if (steps.length) adjust = {...adjust, subtasks: [...steps, ...(item.steps ?? []).map(text => ({text, done: false}))]};
     const result = await request<{task: {description: string; type: string}; undo: Record<string, unknown>}>("suggestion_accept", {...adjust, id: item.id});
     const {description, type} = result.task;
     state.board.added = description;

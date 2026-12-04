@@ -312,6 +312,7 @@ Suggestions are stored in `tasks/suggestions.json` next to your task list.
 rmd suggest [ls [--json]]
 rmd suggest add TASK PRIORITY [-t TASK_TYPE] [--due WHEN] [--postpone DAYS]
                 [--reason TEXT] [--source TEXT] [--agent NAME] [--again]
+                [--plugin-data JSON] [--step TEXT ...]
 rmd suggest rm SUGGESTION [SUGGESTION ...]
 ```
 
@@ -334,6 +335,8 @@ rmd suggest rm SUGGESTION [SUGGESTION ...]
 | `--source` | Where the agent found it, such as `Gmail` |
 | `--agent` | Who suggests it, such as `Claude` (default: `AI agent`) |
 | `--again` | Suggest it even though you rejected the same task before |
+| `--plugin-data` | Data for the plugin that owns the type, as a JSON object, such as a planned workout |
+| `--step` | One step of the task (up to 200 characters); repeat it for each step, in order, up to 20. Each becomes a subtask once you accept the suggestion |
 
 `rmd suggest add` refuses a task that is already on your list, a task you
 rejected in the last 60 days (unless `--again`), and a new suggestion when 20
@@ -348,6 +351,11 @@ rmd suggest
 rmd suggest add "Reply to Prof. Lee about the rebuttal draft" 8 -t 1 \
   --due 2026-11-12T17:00 --reason "Lee asked for comments by Thursday (email, Nov 8)." \
   --source Gmail --agent Claude
+
+# A task broken into steps, which become its subtasks when you add it
+rmd suggest add "Prepare the lab meeting talk" 6 -t 1 \
+  --step "Outline the results" --step "Make the slides" --step "Rehearse once" \
+  --agent Claude
 
 # Withdraw suggestion 3, which no longer applies
 rmd suggest rm 3

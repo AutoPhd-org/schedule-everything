@@ -189,7 +189,8 @@ run `rmd mode j|p`.
   deleted right on the board.
 - **Suggestions from your agent.** Tasks an agent suggests with
   `rmd suggest add` wait in their type's group, dashed and labeled with who
-  suggested them and why. They are not tasks yet: no reminder, count, or
+  suggested them and why, with any steps that become subtasks once added.
+  They are not tasks yet: no reminder, count, or
   statistic includes them. **Add to my tasks** makes one a normal task,
   **Adjust** lets you change it first, and **Reject** turns it down so the
   agent does not suggest it again. Both can be undone.
@@ -344,7 +345,7 @@ fill. A plan changes only today; your weekly files never change.
 | `rmd ddl` · `rmd ddl add <event> <M.D> [--repeat weekly\|biweekly\|monthly]` · `rmd ddl rm <event>…` | List, add, and remove deadlines, including repeating ones |
 | `rmd track [id…]` | Record today's habits (asks about each one when no IDs are given) |
 | `rmd sync [--json \| --apply FILE \| --clear]` | Show, save, or clear today's plan; `--json` and `--apply` are what `plan-day` uses |
-| `rmd suggest [ls [--json]]` · `rmd suggest add "task" 8 [--type T] [--reason …]` · `rmd suggest rm <id>…` | List, add, or withdraw tasks suggested by an AI agent; you accept or reject them on the task board |
+| `rmd suggest [ls [--json]]` · `rmd suggest add "task" 8 [--type T] [--reason …] [--step …]` · `rmd suggest rm <id>…` | List, add, or withdraw tasks suggested by an AI agent; you accept or reject them on the task board |
 | `rmd check [--dir DIR] [--json]` | Validate a config directory and report its paths |
 | `rmd mode [j\|p]` | Show or switch between J and P mode |
 | `rmd switch <n>` | Activate `user_config_<n>` and reload reminders |

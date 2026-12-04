@@ -131,6 +131,11 @@ For each suggestion, decide:
   Never include passwords, codes, account or card numbers, or other sensitive
   details. Leave out private details that the action does not need.
 - **Source**: where you found it, such as `Gmail`, `Calendar`, or `GitHub`.
+- **Steps** (optional): for a task with distinct parts, 2 to 6 short steps in
+  order, each starting with a verb, such as "Read the draft" and "Send
+  comments". Each becomes a subtask the user checks off once they accept it,
+  and the task's progress follows them. Leave them out for a task that is one
+  simple action.
 
 ## 4. Save them
 
@@ -140,10 +145,13 @@ Run one command per suggestion:
 rmd suggest add "Reply to Prof. Lee about the rebuttal draft" 8 \
   --type 1 --due 2026-11-12T17:00 \
   --reason "Lee asked for comments on the draft by Thursday (email, Nov 8)." \
-  --source Gmail --agent Claude
+  --source Gmail --agent Claude \
+  --step "Read the rebuttal draft" --step "Send Lee your comments"
 ```
 
 - `--type` takes a type id or name. Without it, the default type is used.
+- `--step TEXT` adds one step; repeat it for each, in order (at most 20, each
+  up to 200 characters).
 - `--postpone DAYS` holds the daily urgent alarm until later, for a task that
   should not nag yet.
 - `--agent` is your name as the user knows you (Claude, Codex, ...).
@@ -152,7 +160,7 @@ rmd suggest add "Reply to Prof. Lee about the rebuttal draft" 8 \
 - For a workspace plugin, pass its `id` (or its type) as `--type`. A fitness
   suggestion can carry the workout itself with `--plugin-data`; the user then
   sees its exercises, and accepting it plans the workout with each exercise as
-  a step and a **Start workout** button:
+  a step (before any `--step` you add) and a **Start workout** button:
 
   ```bash
   rmd suggest add "Leg day" 6 --type fitness \

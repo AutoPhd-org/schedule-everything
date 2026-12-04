@@ -32,7 +32,7 @@ use crate::suggestions::{
     self, LESS_LIKE, MAX_PENDING, MORE_LIKE, NewSuggestion, PENDING, REASON_LIMIT, SuggestionError, description_of,
     feedback_of, id_of, load_notes, load_suggestions, note_line, resolve_type, status_of,
 };
-use crate::web::services::{self, WebError, WebResult, invalid};
+use crate::web::services::{self, SUBTASK_TEXT_LIMIT, WebError, WebResult, invalid};
 
 pub const FILE: &str = ".ai.json";
 /// The command the HTTP server runs without holding its lock while the model thinks.
@@ -581,6 +581,7 @@ Rules for each suggestion:
 - type is the ID of one of their task types.
 - due is a local finish-by time (YYYY-MM-DDTHH:MM) only when the task truly has one, such as the day before a deadline; otherwise null.
 - reason is one short sentence, addressed to the person, naming what in their situation prompted it.
+- steps breaks a task with distinct parts into 2 to 6 short steps, in order, each starting with a verb, that they can check off. Leave it empty for a task that is one simple action.
 
 They can mark a suggestion “more like this” or “fewer like this”. Lean toward the kinds of tasks in theyWantMoreLike and away from the kinds in theyWantFewerLike: the same area of life, scale, and sort of action, not only the same words.
 
@@ -603,8 +604,9 @@ fn answer_schema() -> Value {
                         "type": {"type": "string"},
                         "due": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                         "reason": {"type": "string"},
+                        "steps": {"type": "array", "items": {"type": "string"}},
                     },
-                    "required": ["description", "importance", "type", "due", "reason"],
+                    "required": ["description", "importance", "type", "due", "reason", "steps"],
                     "additionalProperties": false,
                 },
             },
@@ -1025,12 +1027,24 @@ pub fn parse_answer(answer: &Value, count: usize, task_types: &Dict, agent: &str
                     reason
                 }
             });
+            let steps = item
+                .get("steps")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|step| step.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|step| !step.is_empty())
+                .map(|step| step.chars().take(SUBTASK_TEXT_LIMIT).collect())
+                .take(suggestions::STEP_LIMIT)
+                .collect();
             Some(NewSuggestion {
                 description: description.chars().take(suggestions::DESCRIPTION_LIMIT).collect(),
                 priority: priority.clamp(1, 10),
                 task_type,
                 due,
                 reason,
+                steps,
                 agent: Some(agent.to_string()),
                 ..Default::default()
             })
@@ -1555,8 +1569,8 @@ cp "$here/answer.json" "$out"
     fn answers_are_cleaned_up_to_fit() {
         let task_types = payload(json!({"1": "Work", "2": "Errands"}));
         let answer = json!({"suggestions": [
-            {"description": "  Book\nflights ", "importance": 14, "type": "errands", "due": "2026-11-20T17:00", "reason": "Trip soon."},
-            {"description": "Prep slides", "importance": 6, "type": "Gym", "due": "Friday", "reason": "r".repeat(400)},
+            {"description": "  Book\nflights ", "importance": 14, "type": "errands", "due": "2026-11-20T17:00", "reason": "Trip soon.", "steps": [" Compare\nfares ", "", 3, "b".repeat(250)]},
+            {"description": "Prep slides", "importance": 6, "type": "Gym", "due": "Friday", "reason": "r".repeat(400), "steps": vec!["Outline"; 30]},
             {"description": "", "importance": 5, "type": "1", "due": null, "reason": ""},
             {"description": "One too many", "importance": 5, "type": "1", "due": null, "reason": ""},
         ]});
@@ -1570,6 +1584,11 @@ cp "$here/answer.json" "$out"
         assert_eq!(parsed[1].task_type, None);
         assert_eq!(parsed[1].due, None);
         assert_eq!(parsed[1].reason.as_ref().unwrap().chars().count(), REASON_LIMIT);
+        // Steps are tidied, cut to fit, and capped; an answer without any gives none.
+        assert_eq!(parsed[0].steps, ["Compare fares".to_string(), "b".repeat(SUBTASK_TEXT_LIMIT)]);
+        assert_eq!(parsed[1].steps.len(), suggestions::STEP_LIMIT);
+        let bare = json!({"suggestions": [{"description": "Call mom", "importance": 5, "type": "1", "due": null, "reason": ""}]});
+        assert!(parse_answer(&bare, 1, &task_types, "Claude")[0].steps.is_empty());
     }
 
     #[test]

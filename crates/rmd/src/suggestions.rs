@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::commands::history::parse_log_timestamp;
 use crate::data::load_tasks;
 use crate::py::{self, Dict};
-use crate::web::services::{default_task_type, load_task_types};
+use crate::web::services::{SUBTASK_TEXT_LIMIT, default_task_type, load_task_types};
 
 pub const PENDING: &str = "pending";
 pub const ACCEPTED: &str = "accepted";
@@ -50,6 +50,9 @@ pub const DEFAULT_AGENT: &str = "AI agent";
 /// read stays short.
 pub const NOTE_LIMIT: usize = 300;
 pub const MAX_NOTES: usize = 50;
+/// The most steps one suggestion can carry, so its card stays short. Each
+/// step can be as long as a subtask.
+pub const STEP_LIMIT: usize = 20;
 const DUE_FORMATS: [&str; 3] = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"];
 
 /// Why a suggestion could not be saved or changed.
@@ -118,6 +121,15 @@ pub fn id_of(item: &Dict) -> String {
 
 pub fn description_of(item: &Dict) -> String {
     item.get("description").and_then(Value::as_str).map(|d| d.trim().to_string()).unwrap_or_default()
+}
+
+/// The steps an agent broke a suggestion into; each becomes a subtask when the
+/// user accepts it. Entries that are not text are skipped.
+pub fn steps_of(item: &Dict) -> Vec<String> {
+    let Some(Value::Array(steps)) = item.get("steps") else {
+        return Vec::new();
+    };
+    steps.iter().filter_map(Value::as_str).map(str::trim).filter(|step| !step.is_empty()).map(str::to_string).collect()
 }
 
 /// [`MORE_LIKE`], [`LESS_LIKE`], or none.
@@ -220,6 +232,9 @@ pub struct NewSuggestion {
     /// Data for the plugin that owns the task's type (`rmd suggest ls --json`
     /// lists the plugins shared with agents), such as a planned workout.
     pub plugin_data: Option<Value>,
+    /// The steps of the task, in order; each becomes a subtask the user can
+    /// check off once they accept it.
+    pub steps: Vec<String>,
 }
 
 /// Save a suggestion for the user to review. A pending suggestion with the
@@ -267,6 +282,17 @@ pub fn add_suggestion(new: &NewSuggestion) -> SuggestionResult<(Dict, bool)> {
         }
     };
     let reason = one_line(new.reason.as_deref(), REASON_LIMIT, "the reason")?;
+    if new.steps.len() > STEP_LIMIT {
+        return Err(SuggestionError::Invalid(format!("a suggestion can have at most {STEP_LIMIT} steps.")));
+    }
+    let steps = new
+        .steps
+        .iter()
+        .map(|step| {
+            one_line(Some(step), SUBTASK_TEXT_LIMIT, "a step")?
+                .ok_or_else(|| SuggestionError::Invalid("every step needs text.".into()))
+        })
+        .collect::<SuggestionResult<Vec<_>>>()?;
     let plugin_data = match &new.plugin_data {
         None | Some(Value::Null) => None,
         Some(data @ Value::Object(_)) if crate::plugins::json_size(data) <= crate::plugins::ENTRY_LIMIT => {
@@ -322,6 +348,9 @@ pub fn add_suggestion(new: &NewSuggestion) -> SuggestionResult<(Dict, bool)> {
     }
     if let Some(source) = source {
         item.insert("source".into(), json!(source));
+    }
+    if !steps.is_empty() {
+        item.insert("steps".into(), json!(steps));
     }
     if let Some(plugin_data) = plugin_data {
         item.insert("plugin".into(), plugin_data);
@@ -386,6 +415,7 @@ pub fn suggestion_row(item: &Dict, task_types: &Dict) -> Value {
         "due": text("due"),
         "alarmFrom": text("alarm_from"),
         "reason": text("reason"),
+        "steps": steps_of(item),
         "source": text("source"),
         "agent": text("agent").unwrap_or_else(|| DEFAULT_AGENT.to_string()),
         "suggestedAt": text("suggested_at"),
@@ -625,6 +655,7 @@ mod tests {
             reason: Some("  Prof. Lee asked\nfor comments by Thursday. ".into()),
             source: Some("Gmail".into()),
             agent: Some("Claude".into()),
+            steps: vec![" Read the draft ".into(), "Send\ncomments".into()],
             ..suggestion("Reply to Prof. Lee", 8)
         };
         let (item, replaced) = add_suggestion(&new).unwrap();
@@ -638,6 +669,7 @@ mod tests {
         assert_eq!(file[0]["reason"], "Prof. Lee asked for comments by Thursday.");
         assert_eq!(file[0]["source"], "Gmail");
         assert_eq!(file[0]["agent"], "Claude");
+        assert_eq!(file[0]["steps"], json!(["Read the draft", "Send comments"]));
         assert_eq!(file[0]["status"], "pending");
         assert!(file[0]["suggested_at"].as_str().unwrap().ends_with("+00:00"));
 
@@ -645,7 +677,7 @@ mod tests {
         assert_eq!(plain["id"], "2");
         assert_eq!(plain["type"], "1");
         assert_eq!(plain["agent"], DEFAULT_AGENT);
-        assert!(plain.get("due").is_none() && plain.get("reason").is_none());
+        assert!(plain.get("due").is_none() && plain.get("reason").is_none() && plain.get("steps").is_none());
         // The task list itself is never touched.
         assert_eq!(env.read("tasks/tasks.json"), r#"[{"description": "Write report", "priority": 7, "type": "1"}]"#);
     }
@@ -683,6 +715,15 @@ mod tests {
         assert!(invalid(NewSuggestion { due: Some("Friday".into()), ..suggestion("x", 5) }).starts_with("due must be"));
         assert!(invalid(NewSuggestion { postpone: Some(-1), ..suggestion("x", 5) }).starts_with("postpone days"));
         assert!(invalid(NewSuggestion { reason: Some("r".repeat(301)), ..suggestion("x", 5) }).contains("300"));
+        assert_eq!(
+            invalid(NewSuggestion { steps: vec!["Outline".into(), " ".into()], ..suggestion("x", 5) }),
+            "every step needs text."
+        );
+        assert!(invalid(NewSuggestion { steps: vec!["s".repeat(201)], ..suggestion("x", 5) }).contains("200"));
+        assert_eq!(
+            invalid(NewSuggestion { steps: vec!["s".into(); STEP_LIMIT + 1], ..suggestion("x", 5) }),
+            format!("a suggestion can have at most {STEP_LIMIT} steps.")
+        );
         assert_eq!(
             add_suggestion(&suggestion("Write report", 5)),
             Err(SuggestionError::Conflict("“Write report” is already on the task list.".into()))
