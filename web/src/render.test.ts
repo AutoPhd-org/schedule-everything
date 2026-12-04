@@ -45,8 +45,8 @@ describe('browser workspace',()=>{
   it('adds a timed task with type, priority, and a finish time',async()=>{
     await renderApp(root,client);click('[data-action="add-task"]');await flush();
     expect(root.querySelector('[name="postpone"]')).toBeNull();
-    const due=root.querySelector<HTMLInputElement>('[name="due"]')!;expect(due.disabled).toBe(true);expect(due.value).toBe('2026-10-05T23:00');
-    const timed=root.querySelector<HTMLInputElement>('[name="timed"]')!;timed.checked=true;timed.dispatchEvent(new Event('change'));expect(due.disabled).toBe(false);expect(due.required).toBe(true);
+    const due=root.querySelector<HTMLInputElement>('[name="due"]')!;expect(due.disabled).toBe(true);expect(due.value).toBe('2026-10-05T23:00');expect(root.querySelector('dialog [data-roller="day"] [aria-selected="true"]')?.textContent).toBe('Today');expect(root.querySelector('dialog [data-roller="hour"] [aria-selected="true"]')?.textContent).toBe('11:00 PM');
+    const timed=root.querySelector<HTMLInputElement>('[name="timed"]')!;timed.checked=true;timed.dispatchEvent(new Event('change'));expect(due.disabled).toBe(false);expect(due.required).toBe(true);expect(document.activeElement?.getAttribute('data-roller')).toBe('day');
     root.querySelector<HTMLInputElement>('[name="description"]')!.value='Browser task';root.querySelector<HTMLInputElement>('[name="priority"]')!.value='8';root.querySelector<HTMLSelectElement>('[name="type"]')!.value='2';due.value='2026-10-05T17:30';root.querySelector('dialog form')!.dispatchEvent(new Event('submit',{cancelable:true}));await flush();expect(send).toHaveBeenCalledWith('task_add',expect.objectContaining({description:'Browser task',priority:8,type:'2',due:'2026-10-05T17:30'}));
   });
   it('adds a normal task without a finish time',async()=>{

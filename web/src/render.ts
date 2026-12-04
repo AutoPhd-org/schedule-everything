@@ -3,6 +3,7 @@
 // today's timed tasks and for deadlines in their last 24 hours run above the board, and the daily overview
 // sums up the day. The theme follows the workload (workload.ts) unless that is turned off in Settings.
 import { defaultGalleryFilter, filterHistory, galleryGroups, galleryView, lightbox, peekCard, weeklyView, type GalleryFilter, type HistoryLayout, type HistoryStatus, type HistorySort } from "./activity";
+import { bindDuePicker, duePicker } from "./due-picker";
 import { boardGroups, boardOrder, boardTaskCard, editedStep, foldSwitch, groupTasks, layoutSwitch, masonry, setBoardHooks, spreadOut, taskBoard, typeShelf, type BoardView, type Composer, type SubtaskComposer, type SuggestionFeedback } from "./board";
 import { conferenceSwatch, deadlineSwatch, repeatBadge, repeatOptions, yearCalendar, type CalendarState, type ConferenceView } from "./calendar";
 import { ring } from "./charts";
@@ -172,7 +173,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     notify: text => { state.notice = text; status(); },
     offerUndo: (text, run) => { offerUndo(text, run); status(); },
     navigate: page => navigate(page as Page),
-    bindTasks: scope => { const s = state.snapshot!; bindTasks(scope, s); bindProgress(scope, s); bindSubtasks(scope, s); bindTaskExtras(scope as HTMLElement, host); },
+    bindTasks: scope => { const s = state.snapshot!; bindTasks(scope, s); bindProgress(scope, s); bindImportance(scope, s); bindSubtasks(scope, s); bindTaskExtras(scope as HTMLElement, host); },
     taskCard: (task, index, position) => boardTaskCard(task, index, position, Date.now(), state.board.subtaskComposer?.task === task.description ? state.board.subtaskComposer : null)
   };
   setBoardHooks({
@@ -187,6 +188,8 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
   let drawn: {page: Page; mode: Mode} | null = null;
   /** Progress and subtasks set on this page that the server has not confirmed yet, by task. */
   const progressPending = new Map<string, number>();
+  /** Importance set with a card's slider that the server has not confirmed yet, by task. */
+  const importancePending = new Map<string, number>();
   const subtasksPending = new Map<string, Subtask[]>();
   root.innerHTML = `<div class="loading"><span class="loading-blob">${icons.sprout}</span><p>${t("Opening your workspace…")}</p></div>`;
   const request = async <T>(command: string, payload: Record<string, unknown> = {}): Promise<T> => client.send<T>(command, payload);
@@ -201,6 +204,10 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     for (const [description, progress] of progressPending) {
       const task = state.snapshot.tasks.find(item => item.description === description);
       if (task) task.progress = progress;
+    }
+    for (const [description, priority] of importancePending) {
+      const task = state.snapshot.tasks.find(item => item.description === description);
+      if (task) task.priority = priority;
     }
     for (const [description, steps] of subtasksPending) {
       const task = state.snapshot.tasks.find(item => item.description === description);
@@ -679,7 +686,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
   }
   /** Send what is still waiting for a task, and wait until it is saved, before the task itself changes. */
   async function flushTask(description: string) {
-    for (const key of [`progress\n${description}`, `subtasks\n${description}`]) {
+    for (const key of [`progress\n${description}`, `subtasks\n${description}`, `importance\n${description}`]) {
       const entry = waiting.get(key);
       if (!entry) continue;
       window.clearTimeout(entry.timer);
@@ -719,6 +726,46 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       });
       // Let go where it started, nothing changes, and the theme goes back to how it was.
       input.addEventListener("change", () => { if (!setProgress(s, index, Number(input.value), input)) updateLoad(s); });
+    });
+  }
+  /** A card's importance slider: the badge beside it and the workload in the header follow as it moves, and
+   *  letting go saves the new importance. The board redraws around it (the group's average, its place among the
+   *  groups) while the card stays where it is, the slider still in hand. Let go where it started, nothing
+   *  changes. */
+  function bindImportance(scope: ParentNode, s: Snapshot) {
+    scope.querySelectorAll<HTMLInputElement>("input[data-importance]").forEach(input => {
+      const index = Number(input.dataset.importance);
+      const task = s.tasks[index];
+      if (!task) return;
+      const show = (value: number) => {
+        input.style.setProperty("--p", ((value - 1) / 9).toFixed(3));
+        input.setAttribute("aria-valuetext", t("Importance {n}/10", {n: value}));
+        const badge = input.parentElement?.querySelector<HTMLElement>(".priority");
+        if (!badge) return;
+        badge.className = `priority p-${value >= 8 ? "high" : value >= 5 ? "medium" : "low"}`;
+        badge.innerHTML = `${icons.flag} ${t("Importance {n}/10", {n: value})}`;
+      };
+      input.addEventListener("input", () => {
+        const value = Number(input.value);
+        show(value);
+        updateLoad({...s, tasks: s.tasks.map((item, i) => i === index ? {...item, priority: value} : item)});
+      });
+      input.addEventListener("change", () => {
+        const value = Number(input.value);
+        if (value === task.priority) { updateLoad(s); return; }
+        const focused = document.activeElement === input;
+        task.priority = value;
+        redrawBoard(s);
+        updateLoad(s);
+        redrawDaily();
+        if (focused) root.querySelector<HTMLElement>(`#board-area input[data-importance="${index}"]`)?.focus({preventScroll: true});
+        const {description} = task;
+        importancePending.set(description, value);
+        later(`importance\n${description}`, () => {
+          const settle = () => { if (importancePending.get(description) === value) importancePending.delete(description); };
+          queue(() => request("task_update", {originalDescription: description, description, priority: value})).then(settle, (error: unknown) => { settle(); failed(error); });
+        });
+      });
     });
   }
   /** Where a slider's thumb is, for feedback that starts from it. */
@@ -1012,6 +1059,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     if (board) (spread() ? spreadOut : masonry)(board, fresh || state.board.fresh);
     bindTasks(scope, s);
     bindProgress(scope, s);
+    bindImportance(scope, s);
     bindSubtasks(scope, s);
     scope.querySelectorAll<HTMLButtonElement>("[data-group-toggle]").forEach(btn => btn.onclick = () => {
       const id = btn.dataset.groupToggle!;
@@ -1823,10 +1871,12 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       const composer = mine();
       if (composer) composer.priority = priority;
     });
-    // The clock makes the new task timed, finishing by 11 pm unless another time is picked.
+    // The clock makes the new task timed, finishing by 11 pm unless another time is rolled or picked.
     const timedButton = form.querySelector<HTMLButtonElement>("[data-compose-timed]")!;
     const dueField = form.querySelector<HTMLElement>(".composer-due")!;
     const dueInput = form.querySelector<HTMLInputElement>('[name="composerDue"]')!;
+    const picker = bindDuePicker(dueField.querySelector<HTMLElement>("[data-due-picker]")!);
+    const dayWheel = dueField.querySelector<HTMLElement>('[data-roller="day"]')!;
     const isTimed = () => timedButton.getAttribute("aria-pressed") === "true";
     timedButton.onclick = () => {
       const on = !isTimed();
@@ -1836,9 +1886,10 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       dueField.hidden = !on;
       dueInput.disabled = !on;
       dueInput.required = on;
+      picker.sync();
       const composer = mine();
       if (composer) composer.due = on ? dueInput.value : null;
-      (on ? dueInput : input).focus();
+      (on ? dayWheel : input).focus();
     };
     dueInput.addEventListener("input", () => { const composer = mine(); if (composer && isTimed()) composer.due = dueInput.value; });
     const shake = (field: HTMLInputElement) => {
@@ -2358,7 +2409,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     const offer = task ? undefined : options.suggestion;
     const draft = task ?? offer;
     const timed = options.timed ?? !!draft?.due;
-    const timer = `<fieldset class="timed-field ${timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="timed" ${timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Timed task")}</strong><small>${t("Set when it should be finished. Due by tonight, it gets a timer above the board.")}</small></span></label><label class="timed-due">${t("Finish by")}<input type="datetime-local" name="due" value="${e(draft?.due ?? defaultDue(Date.now()))}" ${timed ? "required" : "disabled"}></label></fieldset>`;
+    const timer = `<fieldset class="timed-field ${timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="timed" ${timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Timed task")}</strong><small>${t("Set when it should be finished. Due by tonight, it gets a timer above the board.")}</small></span></label><div class="timed-due"><span class="timed-due-label">${t("Finish by")}</span>${duePicker({name: "due", value: draft?.due ?? defaultDue(Date.now()), disabled: !timed, required: timed})}</div></fieldset>`;
     const why = offer ? `<p class="dialog-suggestion">${icons.spark}<span>${suggestedBy(offer)}</span></p>` : "";
     dialog(task ? t("Edit task") : offer ? t("Adjust, then add it") : t("A new thing to work on"), `${why}<label>${t("Task")}<textarea class="task-text" name="description" rows="1" required maxlength="500">${e(draft?.description ?? "")}</textarea></label>${field("priority", t("Importance · 1 to 10"), "number", String(draft?.priority ?? 5), 'required min="1" max="10"')}<label>${t("Task type")}<select name="type">${typeOptions(state.snapshot!, draft?.type)}</select></label>${timer}`, async data => {
       const due = data.get("timed") ? String(data.get("due") ?? "") : "";
@@ -2373,14 +2424,18 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     const form = root.querySelector<HTMLElement>("dialog.editor-dialog .timed-field");
     const toggle = form?.querySelector<HTMLInputElement>('[name="timed"]');
     const input = form?.querySelector<HTMLInputElement>('[name="due"]');
-    if (!form || !toggle || !input) return;
+    const wheels = form?.querySelector<HTMLElement>("[data-due-picker]");
+    if (!form || !toggle || !input || !wheels) return;
+    const picker = bindDuePicker(wheels);
+    const dayWheel = wheels.querySelector<HTMLElement>('[data-roller="day"]')!;
     toggle.onchange = () => {
       form.classList.toggle("is-on", toggle.checked);
       input.disabled = !toggle.checked;
       input.required = toggle.checked;
-      if (toggle.checked) input.focus();
+      picker.sync();
+      if (toggle.checked) dayWheel.focus();
     };
-    if (options.timed) input.focus();
+    if (options.timed) dayWheel.focus();
   }
   /** A task is one line of text, but a long one should wrap so all of it can be read and edited:
    *  the box grows with the text, Enter saves as it would in a one-line field, and line breaks become spaces. */

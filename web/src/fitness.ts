@@ -8,6 +8,7 @@
 // progress). Its log: `session` entries (a workout done, with every set), `task` entries (a planned workout
 // completed from the board), and `body` entries (weight in kg, body fat in %).
 import { ring } from "./charts";
+import { bindDuePicker, duePicker } from "./due-picker";
 import { msg, t, tn } from "./i18n";
 import {
   bars, bindSteppers, chime, compact, flushState, kitIcons, line, localStamp, num, pluginIcon, recall, recentWeeks, remember,
@@ -368,7 +369,7 @@ function builder(p: PluginItem, v: View, s: Snapshot): string {
     ${units.length ? `<ol class="fit-units">${cards}</ol>` : `<div class="fit-empty">${icons.zap}<p>${t("Start from a routine, pick exercises in the library, or add one here.")}</p></div>`}
     <label class="fit-add"><span class="sr-only">${t("Add an exercise")}</span><select name="fitAdd"><option value="">${t("+ Add an exercise…")}</option>${grouped}</select></label>
     <div class="fit-summary">${builderSummary(p, units)}</div>
-    <fieldset class="timed-field ${v.timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="fitTimed" ${v.timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Plan it for a time")}</strong><small>${t("Due by tonight, it gets a timer above the board.")}</small></span></label><label class="timed-due">${t("Finish by")}<input type="datetime-local" name="fitDue" value="${e(v.due || defaultDue())}" ${v.timed ? "" : "disabled"}></label></fieldset>
+    <fieldset class="timed-field ${v.timed ? "is-on" : ""}"><legend class="sr-only">${t("Timer")}</legend><label class="timed-toggle"><input type="checkbox" name="fitTimed" ${v.timed ? "checked" : ""}><span class="timed-switch" aria-hidden="true"></span><span class="timed-copy"><strong>${icons.clock}${t("Plan it for a time")}</strong><small>${t("Due by tonight, it gets a timer above the board.")}</small></span></label><div class="timed-due"><span class="timed-due-label">${t("Finish by")}</span>${duePicker({name: "fitDue", value: v.due || defaultDue(), disabled: !v.timed})}</div></fieldset>
     <div class="button-row fit-actions"><button type="button" class="button primary" data-fit-start-draft ${units.length ? "" : "disabled"}>${icons.zap}<span>${t("Start now")}</span></button><button type="button" class="button" data-fit-plan ${units.length ? "" : "disabled"}>${icons.tasks}<span>${t("Plan as a task")}</span></button><button type="button" class="button ghost" data-fit-log-draft ${units.length ? "" : "disabled"} title="${t("Record it as done now, without the live session")}">${icons.check}<span>${t("Log as done")}</span></button><button type="button" class="button ghost" data-fit-save-routine ${units.length ? "" : "disabled"}>${icons.copy}<span>${t("Save as routine")}</span></button></div>
     ${free ? `<p class="muted fit-note">${t("A task with this name is already planned; a new one gets a number.")}</p>` : ""}
   </article>`;
@@ -618,7 +619,14 @@ function bindBuilder(scope: HTMLElement, p: PluginItem, host: PluginHost, v: Vie
   if (clear) clear.onclick = () => { v.draft = {name: "", units: []}; changed(); };
   const timed = card.querySelector<HTMLInputElement>('[name="fitTimed"]')!;
   const due = card.querySelector<HTMLInputElement>('[name="fitDue"]')!;
-  timed.onchange = () => { v.timed = timed.checked; due.disabled = !timed.checked; card.querySelector(".timed-field")?.classList.toggle("is-on", timed.checked); if (timed.checked) due.focus(); };
+  const picker = bindDuePicker(card.querySelector<HTMLElement>(".timed-field [data-due-picker]")!);
+  timed.onchange = () => {
+    v.timed = timed.checked;
+    due.disabled = !timed.checked;
+    picker.sync();
+    card.querySelector(".timed-field")?.classList.toggle("is-on", timed.checked);
+    if (timed.checked) card.querySelector<HTMLElement>('.timed-field [data-roller="day"]')?.focus();
+  };
   due.onchange = () => { v.due = due.value; };
   const name = () => v.draft.name.trim() || t("Workout");
   card.querySelector<HTMLButtonElement>("[data-fit-start-draft]")!.onclick = () => start(p, host, name(), v.draft.units, null);

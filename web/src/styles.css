@@ -478,8 +478,11 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .priority svg { width: 12px; height: 12px; }
 .priority.p-high { color: var(--accent-ink); }
 .priority.p-medium { color: var(--warning-ink); }
-.energy { flex: 1; height: 6px; border-radius: 99px; background: var(--surface-sunk); overflow: hidden; position: relative; min-width: 30px; }
-.energy::after { content: ""; position: absolute; inset: 0; width: calc(var(--p) * 100%); border-radius: inherit; background: linear-gradient(90deg, color-mix(in oklab, var(--c) 55%, var(--surface-solid)), var(--c)); }
+/* A card's importance slider: a slim bar whose thumb grows under the pointer or with keyboard focus. */
+.task-importance { min-width: 30px; }
+.importance-range.task-importance::-webkit-slider-thumb { width: 14px; height: 14px; border-width: 2.5px; }
+.importance-range.task-importance::-moz-range-thumb { width: 14px; height: 14px; border-width: 2.5px; }
+.task-importance:focus-visible { outline-offset: 4px; }
 .edit { font-size: 11px; }
 .task-detail { font-size: 11px; color: var(--warning-ink); margin: 9px 0 0 32px; display: flex; gap: 5px; align-items: center; line-height: 1.6; overflow-wrap: anywhere; }
 .task-detail svg { width: 12px; height: 12px; }
@@ -835,8 +838,20 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .timed-copy strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 .timed-copy strong svg { width: 15px; height: 15px; color: var(--accent); }
 .timed-copy small { font-size: 11.5px; line-height: 1.45; }
-.timed-due { margin: 12px 0 12px; transition: opacity .25s; }
+.timed-due { display: grid; gap: 7px; margin: 12px 0 12px; font-size: 12px; color: var(--muted); transition: opacity .25s; }
 .timed-field:not(.is-on) .timed-due { opacity: .5; }
+.timed-field:not(.is-on) .due-rollers { pointer-events: none; }
+/* A finish-by time on two wheels, days and hours, that snap to the band across the middle; the calendar field
+   under them sets it the old way. --roller-item matches ROLLER_ITEM in due-picker.ts. */
+.due-picker { --roller-item: 32px; display: grid; gap: 8px; }
+.due-rollers { position: relative; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 4px; padding: 0 4px; border-radius: 16px; background: var(--surface-alt); }
+.due-rollers::before { content: ""; position: absolute; top: var(--roller-item); left: 4px; right: 4px; height: var(--roller-item); border-radius: 10px; background: var(--surface-solid); box-shadow: 0 2px 10px -5px rgba(0, 0, 0, .35); pointer-events: none; }
+.roller { position: relative; height: calc(var(--roller-item) * 3); overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; outline: none; -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); cursor: ns-resize; }
+.roller::-webkit-scrollbar { display: none; }
+.roller-track { padding: var(--roller-item) 0; }
+.roller-item { display: flex; align-items: center; justify-content: center; height: var(--roller-item); padding: 0 6px; scroll-snap-align: center; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; transition: color .2s; }
+.roller-item[aria-selected="true"] { color: var(--text); font-weight: 750; }
+.roller:focus-visible .roller-item[aria-selected="true"] { border-radius: 10px; box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* Board tools: expand every group or fold them all into summaries. */
 .board-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
@@ -981,11 +996,11 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .composer-timed svg { width: 15px; height: 15px; }
 .composer-timed:hover { background: var(--surface-alt); color: var(--text); transform: rotate(-12deg); }
 .composer-timed[aria-pressed="true"] { background: color-mix(in oklab, var(--c) 16%, var(--surface-solid)); color: var(--c); }
-.composer-due { flex-direction: row; align-items: center; gap: 7px; margin: 7px 0 0; padding: 7px 0 0 4px; border-top: 1px dashed var(--line-strong); font-size: 11px; font-weight: 650; color: var(--muted); }
+.composer-due { display: grid; gap: 6px; margin: 7px 0 0; padding: 7px 0 2px; border-top: 1px dashed var(--line-strong); }
 .composer-due[hidden] { display: none; }
-.composer-due svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--c); }
-.composer-due span { flex-shrink: 0; }
-.composer-due input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 12px; }
+.composer-due-label { display: flex; align-items: center; gap: 7px; padding-left: 4px; font-size: 11px; font-weight: 650; color: var(--muted); }
+.composer-due-label svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--c); }
+.composer-due .due-exact { height: 30px; padding: 0 8px; font-size: 12px; }
 .composer-close { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .4s var(--spring); }
 .composer-close svg { width: 15px; height: 15px; }
 .composer-close:hover { background: var(--surface-alt); color: var(--text); transform: rotate(90deg); }
