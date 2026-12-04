@@ -730,6 +730,20 @@ describe("suggestions from agents", () => {
     expect(notice()).toBe("“Reply to Lee” is waiting for your review again.");
   });
 
+  it("shows the steps it comes with, which the server turns into subtasks", async () => {
+    data.suggestions = [offer("1", "Reply to Lee", "2", {steps: ["Read the draft", "Send <comments>"]}), ...data.suggestions!.slice(1)];
+    await renderApp(root, client);
+    const steps = suggestion("1")!.querySelector(".suggestion-steps")!;
+    expect(steps.querySelector(".suggestion-steps-label")?.textContent).toBe("2 steps to check off");
+    expect(steps.querySelector("ol")?.getAttribute("aria-label")).toBe("Steps of Reply to Lee");
+    expect([...steps.querySelectorAll(".suggestion-step")].map(step => step.textContent)).toEqual(["Read the draft", "Send <comments>"]);
+    expect(suggestion("2")?.querySelector(".suggestion-steps")).toBeNull();
+    suggestion("1")!.querySelector<HTMLButtonElement>("[data-suggestion-accept]")!.click();
+    await flush(); await flush();
+    // Without plugin data, the browser leaves the steps to the server.
+    expect(send).toHaveBeenCalledWith("suggestion_accept", {id: "1"});
+  });
+
   it("leaves the board when rejected, and Undo brings it back", async () => {
     await renderApp(root, client);
     suggestion("2")!.querySelector<HTMLButtonElement>("[data-suggestion-reject]")!.click();

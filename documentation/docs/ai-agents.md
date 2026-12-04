@@ -94,8 +94,9 @@ you and stops.
    anything your written feedback rules out, the
    kinds of tasks you asked for fewer of, and notifications that ask nothing
    of you; leans toward the kinds you asked for more of; and keeps to a few good suggestions,
-   each with an importance, a type, an optional finish-by time, and a
-   one-sentence reason.
+   each with an importance, a type, an optional finish-by time, a
+   one-sentence reason, and, for a task with distinct parts, a few steps that
+   become its subtasks when you add it.
 4. Saves each with `rmd suggest add`, withdraws its earlier suggestions that
    no longer apply with `rmd suggest rm`, and tells you what it suggested.
 

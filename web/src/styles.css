@@ -506,6 +506,13 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .suggestion-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .suggestion-fact svg { width: 12px; height: 12px; }
 .suggestion-reason { margin-top: 8px; padding: 7px 10px; font-size: 12px; line-height: 1.5; color: var(--text); background: color-mix(in oklab, var(--accent) 8%, var(--surface-solid)); border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
+/* The steps a suggestion comes with, as the subtasks they become once it is added. */
+.suggestion-steps { margin-top: 8px; }
+.suggestion-steps-label { display: flex; align-items: center; gap: 6px; padding: 0 2px; font-size: 11px; font-weight: 650; color: var(--muted); }
+.suggestion-steps-label svg { width: 13px; height: 13px; color: var(--accent); }
+.suggestion-step-list { list-style: none; display: grid; gap: 1px; margin: 5px 0 0; padding: 4px 8px; border-radius: 14px; background: color-mix(in oklab, var(--accent) 5%, var(--surface-solid)); }
+.suggestion-step { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font-size: 12px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.suggestion-step-box { flex-shrink: 0; width: 14px; height: 14px; margin-top: 2px; border: 1.5px dashed color-mix(in oklab, var(--accent) 55%, var(--line-strong)); border-radius: 5px; }
 .suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .suggestion-actions button { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-solid); color: var(--text); font-size: 12px; font-weight: 650; transition: background .2s, color .2s, border-color .2s, transform .3s var(--spring); }
 .suggestion-actions svg { width: 14px; height: 14px; }

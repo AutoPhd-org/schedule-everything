@@ -350,6 +350,9 @@ pub struct SuggestAddArgs {
     /// Data for the plugin that owns the type, as a JSON object (e.g. a planned workout)
     #[arg(long, value_name = "JSON", value_parser = parse_json_object)]
     pub plugin_data: Option<String>,
+    /// A step of the task, which becomes a subtask once the user accepts it; repeat for each step, in order
+    #[arg(long = "step", value_name = "TEXT")]
+    pub steps: Vec<String>,
 }
 
 /// Text that is a JSON object (kept as text, so the parsed arguments stay small).
@@ -1104,6 +1107,7 @@ fn dispatch(command: Command) -> i32 {
                 agent: a.agent,
                 again: a.again,
                 plugin_data: a.plugin_data.and_then(|text| serde_json::from_str(&text).ok()),
+                steps: a.steps,
             }),
             Some(SuggestCommand::Rm(a)) => suggest::withdraw_command(&a.suggestions),
         },
@@ -1261,6 +1265,10 @@ mod tests {
                 "--agent",
                 "Claude",
                 "--again",
+                "--step",
+                "Read the draft",
+                "--step",
+                "Send comments",
             ]),
             Command::Suggest {
                 command: Some(SuggestCommand::Add(SuggestAddArgs {
@@ -1274,6 +1282,7 @@ mod tests {
                     agent: Some("Claude".into()),
                     again: true,
                     plugin_data: None,
+                    steps: vec!["Read the draft".into(), "Send comments".into()],
                 }))
             }
         );
@@ -1285,7 +1294,7 @@ mod tests {
         );
         assert_eq!(
             error_message(&["suggest", "add", "x", "0"]),
-            "usage: rmd suggest add [-h] [-t TASK_TYPE] [--due WHEN] [--postpone DAYS] [--reason TEXT] [--source TEXT] [--agent NAME] [--again] [--plugin-data JSON] task PRIORITY\nrmd suggest add: error: argument PRIORITY: invalid choice: '0' (choose from 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)"
+            "usage: rmd suggest add [-h] [-t TASK_TYPE] [--due WHEN] [--postpone DAYS] [--reason TEXT] [--source TEXT] [--agent NAME] [--again] [--plugin-data JSON] [--step TEXT] task PRIORITY\nrmd suggest add: error: argument PRIORITY: invalid choice: '0' (choose from 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)"
         );
         let Command::Suggest { command: Some(SuggestCommand::Add(args)) } =
             parse_ok(&["suggest", "add", "Leg day", "6", "--plugin-data", r#"{"workout": {"name": "Legs"}}"#])

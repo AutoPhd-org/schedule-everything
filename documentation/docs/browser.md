@@ -262,14 +262,16 @@ An AI agent can suggest tasks, for example the
 over your email and calendar. A suggestion is not a task yet. It waits in its
 type's group below your own tasks, and looks different from them: a dashed,
 striped card that says who suggested it and where it came from (**Suggested by
-Claude · from Gmail**), with the agent's reason underneath. A **suggested**
+Claude · from Gmail**), with the agent's reason underneath, and the steps
+it broke the task into, if any. A **suggested**
 pill beside the board's heading counts what is waiting. Reminders, the task
 counts, the workload, timers, and your statistics leave suggestions out.
 
 Each suggestion has three buttons, and two smaller ones under them:
 
 - **Add to my tasks** makes it a normal task in that group, with the
-  suggested importance, type, and finish-by time. From then on it is like any
+  suggested importance, type, and finish-by time, and its steps as
+  [subtasks](#progress-subtasks-and-timers) to check off. From then on it is like any
   task you added yourself, and adding it counts in your history.
 - **Adjust** opens the task form with the suggestion filled in, so you can
   change its wording, importance, type, or timing first. **Add to my tasks**

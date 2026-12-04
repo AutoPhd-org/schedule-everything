@@ -247,4 +247,11 @@ describe("plugins elsewhere", () => {
     click("[data-suggestion-accept]"); await flush();
     expect(calls("suggestion_accept")).toContainEqual({id: "4", subtasks: [{text: "Pull-up · 3×8", done: false}]});
   });
+
+  it("puts a suggested workout's exercises before the steps the agent wrote", async () => {
+    data.suggestions = [{id: "4", description: "Pull day", priority: 6, type: "2", typeName: "Fitness", agent: "Claude", steps: ["Stretch after"], plugin: {workout: {name: "Pull day", units: [{exercise: "pullup", sets: 3, reps: 8}]}}}];
+    await renderApp(root, client);
+    click("[data-suggestion-accept]"); await flush();
+    expect(calls("suggestion_accept")).toContainEqual({id: "4", subtasks: [{text: "Pull-up · 3×8", done: false}, {text: "Stretch after", done: false}]});
+  });
 });
