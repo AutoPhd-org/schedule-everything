@@ -8,6 +8,7 @@ import { delta, pctText, ring, seeded } from "./charts";
 import { openProgress } from "./daily";
 import { MUSCLES, type Muscle } from "./fitness";
 import { msg, t, tn } from "./i18n";
+import { stepCounts } from "./subtasks";
 import { progressOf, todayProgress, weekProgress } from "./timers";
 import type { DailyOverview, PluginKind, Snapshot, WeeklyOverview } from "./types";
 import { e, formatHours, icons, sw, typeSwatch, type Swatch } from "./ui";
@@ -121,9 +122,9 @@ const TERMS: Term[] = [
     id: "progress", section: "basics", name: msg("Task progress"), icon: icons.subtasks, tone: "aqua", where: ["board"],
     gist: msg("How far along a task is, from 0 to 100%."),
     formula: [v(msg("Subtasks checked")), op("÷"), v(msg("All subtasks"))],
-    note: msg("A task without subtasks uses the progress you set on it. 3 of 4 subtasks checked is 75%."),
+    note: msg("A task without subtasks uses the progress you set on it. 3 of 4 subtasks checked is 75%. A subtask broken into smaller steps counts through them."),
     art: () => `<div class="ga-checks">${[true, true, true, false].map((done, i) => `<span class="${done ? "done" : ""}" style="--i:${i}"><i>${done ? icons.check : ""}</i><b></b></span>`).join("")}</div><div class="ga-meter"><i style="--p:.75"></i><b>75%</b></div>`,
-    yours: c => { const steps = c.snapshot.tasks.flatMap(task => task.subtasks ?? []); return steps.length ? `${steps.filter(step => step.done).length}<small>/${steps.length}</small>` : null; }
+    yours: c => { const steps = c.snapshot.tasks.map(task => stepCounts(task.subtasks)); const total = steps.reduce((sum, item) => sum + item.total, 0); return total ? `${steps.reduce((sum, item) => sum + item.done, 0)}<small>/${total}</small>` : null; }
   },
   {
     id: "outcomes", section: "basics", name: msg("Completed, cancelled, dropped"), icon: icons.check, tone: "aqua", where: ["activity", "week"],

@@ -17,6 +17,7 @@ import { duePicker } from "./due-picker";
 import { language, locale, t, tn } from "./i18n";
 import type { BoardLayout } from "./prefs";
 import { defaultDue, dueAt, dueLabel, clockText, isOverdue, progressControl, progressOf } from "./timers";
+import { DEPTH_LIMIT, findStep, pathKey, stepCounts, type StepPath } from "./subtasks";
 import type { Snapshot, Subtask, SuggestionItem, TaskItem } from "./types";
 import { e, empty, formatDate, hash, icons, isoDay, sw, typeSwatch } from "./ui";
 import { describeLoad, workload } from "./workload";
@@ -25,19 +26,15 @@ export type BoardView = "expanded" | "folded";
 /** The inline form for a new task: which group it is open in, the chosen importance, any unsent text, and, when
  *  the task is to be timed, its finish-by time (local `YYYY-MM-DDTHH:MM`). */
 export type Composer = {type: string; priority: number; draft: string; due?: string | null};
-/** The subtask field open on a task (by description), with any unsent text: a new subtask, or with `edit`, new
- *  wording for the subtask at `edit.step`, whose text was `edit.text` when the field opened. */
-export type SubtaskComposer = {task: string; draft: string; edit?: {step: number; text: string}};
+/** The subtask field open on a task (by description), with any unsent text: a new subtask (with `parent`, a smaller
+ *  step of the subtask at `parent.path`, whose text was `parent.text` when the field opened), or with `edit`, new
+ *  wording for the subtask at `edit.path`, whose text was `edit.text`. */
+export type SubtaskComposer = {task: string; draft: string; edit?: {path: StepPath; text: string}; parent?: {path: StepPath; text: string}};
 /** The feedback form open on a suggestion (by ID): the unsent text, and whether saving also rejects the suggestion. */
 export type SuggestionFeedback = {id: string; draft: string; reject: boolean};
 /** The longest feedback note the server keeps. */
 export const NOTE_LIMIT = 300;
 
-/** Where the subtask being reworded is now: at its place if it is still there, else wherever its text moved;
- *  -1 once it is gone. */
-export function editedStep(steps: readonly Subtask[], edit: {step: number; text: string}): number {
-  return steps[edit.step]?.text === edit.text ? edit.step : steps.findIndex(step => step.text === edit.text);
-}
 /** A type's tasks and the metrics its folded summary shows: average importance, average progress (0–100),
  *  how many tasks are important, timed, overdue, or deferred, and how many subtasks there are and are done.
  *  `suggestions` are the tasks agents suggested for this type; no metric counts them. */
@@ -109,8 +106,8 @@ export function groupTasks(snapshot: Snapshot, now = Date.now()): TaskGroup[] {
     item.timed = item.tasks.filter(task => dueAt(task) !== null).length;
     item.overdue = item.tasks.filter(task => isOverdue(task, now)).length;
     item.deferred = item.tasks.filter(task => task.procrastinated).length;
-    item.steps = item.tasks.reduce((sum, task) => sum + (task.subtasks?.length ?? 0), 0);
-    item.stepsDone = item.tasks.reduce((sum, task) => sum + (task.subtasks?.filter(step => step.done).length ?? 0), 0);
+    item.steps = item.tasks.reduce((sum, task) => sum + stepCounts(task.subtasks).total, 0);
+    item.stepsDone = item.tasks.reduce((sum, task) => sum + stepCounts(task.subtasks).done, 0);
   }
   return [...groups.values()].sort((a, b) => (b.average ?? -1) - (a.average ?? -1) || b.tasks.length - a.tasks.length || byId(a.id, b.id));
 }
@@ -281,23 +278,56 @@ function taskCard(task: TaskItem, index: number, position: number, now: number, 
     ? `<button type="button" class="neutral" data-task="${index}" data-operation="timer">${t("Change the finish time…")}</button><button type="button" class="neutral" data-task="${index}" data-operation="untime">${t("Stop timing · make it a normal task")}</button>`
     : `<button type="button" class="neutral" data-task="${index}" data-operation="timer">${t("Make it a timed task…")}</button>`;
   // Without subtasks, a button beside the slider breaks the task down; from then on the subtasks set its progress.
-  const adding = writing && !writing.edit;
+  const adding = !!writing && !writing.edit;
   const breakDown = steps.length || adding ? "" : `<button type="button" class="subtask-start" data-subtask-open="${index}" aria-label="${e(t("Add subtasks to {task}", {task: task.description}))}" title="${t("Break it into subtasks. Progress then follows them.")}">${icons.subtaskAdd}</button>`;
   return `<div class="${classes}" style="--i:${position}" ${at !== null ? `data-at="${at}" data-kind="task"` : ""}><div class="task-main"><button type="button" class="complete-button" data-task="${index}" data-operation="deleted" aria-label="${t("Complete {task}", {task: name})}" title="${t("Complete task")}">${icons.check}</button><h4><span class="task-title">${name}</span></h4></div><div class="task-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: task.priority})}</span>${importanceSlider(task, index)}<button class="text-button edit" type="button" data-task="${index}" data-operation="edit" aria-label="${t("Edit {task}", {task: name})}">${t("Edit")}</button></div>${timer}${deferred}${hooks.taskExtra?.(task, index) ?? ""}${steps.length || adding ? subtaskList(task, index, writing) : ""}<div class="task-progress-row">${progressControl(index, task, "task-progress")}${breakDown}</div><details class="task-more"><summary>${t("More options")}</summary>${timing}<button type="button" data-task="${index}" data-operation="cancelled">${t("Cancel · added by mistake")}</button><button type="button" data-task="${index}" data-operation="dropped">${t("Drop · no longer pursuing")}</button></details></div>`;
 }
 
-/** A task's checklist: check a subtask off, reword it, remove it, or add another; the task's progress follows. */
+/** A task's checklist: check a subtask off, reword it, remove it, break it into smaller steps, or add another; the
+ *  task's progress follows its smallest steps. */
 function subtaskList(task: TaskItem, index: number, writing: SubtaskComposer | null): string {
   const steps = task.subtasks ?? [];
-  const editing = writing?.edit ? editedStep(steps, writing.edit) : -1;
-  const items = steps.map((step, i) => i === editing
-    ? `<li class="subtask is-editing ${step.done ? "is-done" : ""}" style="--s:${i}"><form class="subtask-form subtask-edit" data-subtask-edit="${index}" data-step="${i}" autocomplete="off"><span class="subtask-form-icon" aria-hidden="true">${icons.edit}</span><input name="subtaskEdit" maxlength="200" value="${e(writing!.draft)}" aria-label="${e(t("New wording for the subtask {subtask}", {subtask: step.text}))}" enterkeyhint="done"><button type="submit" class="subtask-submit" aria-label="${t("Save the subtask")}" title="${t("Save (Enter)")}">${icons.check}</button><button type="button" class="subtask-close" data-subtask-close aria-label="${t("Keep the subtask as it was")}" title="${t("Cancel (Esc)")}">${icons.close}</button></form></li>`
-    : `<li class="subtask ${step.done ? "is-done" : ""}" style="--s:${i}"><label class="subtask-label"><input type="checkbox" data-subtask="${index}" data-step="${i}" ${step.done ? "checked" : ""}><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="subtask-text">${e(step.text)}</span></label><span class="subtask-actions"><button type="button" class="subtask-edit-button" data-subtask-edit-open="${index}" data-step="${i}" aria-label="${e(t("Edit the subtask {subtask}", {subtask: step.text}))}" title="${t("Edit")}">${icons.edit}</button><button type="button" class="subtask-remove" data-subtask-remove="${index}" data-step="${i}" aria-label="${e(t("Remove the subtask {subtask}", {subtask: step.text}))}" title="${t("Remove")}">${icons.close}</button></span></li>`).join("");
-  const field = writing && !writing.edit
-    ? `<form class="subtask-form" data-subtask-form="${index}" autocomplete="off"><span class="subtask-form-icon" aria-hidden="true">${icons.next}</span><input name="subtaskText" maxlength="200" placeholder="${steps.length ? t("Another subtask…") : t("First subtask…")}" value="${e(writing.draft)}" aria-label="${e(t("New subtask for {task}", {task: task.description}))}" enterkeyhint="done"><button type="submit" class="subtask-submit" aria-label="${t("Add the subtask")}" title="${t("Add (Enter)")}">${icons.enter}</button><button type="button" class="subtask-close" data-subtask-close aria-label="${t("Close the new subtask field")}" title="${t("Close (Esc)")}">${icons.close}</button></form>`
+  const editing = writing?.edit ? findStep(steps, writing.edit) : null;
+  // A new smaller step goes under the subtask it was opened on, wherever that is now; once that is gone, at the end.
+  const under = writing && !writing.edit ? (writing.parent ? findStep(steps, writing.parent) ?? [] : []) : null;
+  const where = {index, writing, editing: editing && pathKey(editing), under: under && pathKey(under)};
+  const field = under?.length === 0
+    ? newStepForm(index, [], writing!, steps.length ? t("Another subtask…") : t("First subtask…"), t("New subtask for {task}", {task: task.description}))
     : `<button type="button" class="subtask-add" data-subtask-open="${index}">${icons.plus}<span>${t("Add a subtask")}</span></button>`;
-  const allDone = steps.length > 0 && steps.every(step => step.done);
-  return `<div class="subtasks ${allDone ? "is-done" : ""}">${steps.length ? `<ul class="subtask-list" aria-label="${e(t("Subtasks of {task}", {task: task.description}))}">${items}</ul>` : ""}${field}</div>`;
+  const {done, total} = stepCounts(steps);
+  return `<div class="subtasks ${total && done === total ? "is-done" : ""}">${steps.length ? `<ul class="subtask-list" aria-label="${e(t("Subtasks of {task}", {task: task.description}))}">${stepItems(steps, [], where)}</ul>` : ""}${field}</div>`;
+}
+
+type StepPlace = {index: number; writing: SubtaskComposer | null; editing: string | null; under: string | null};
+
+/** The subtasks in one list, each followed by the smaller steps it was broken into, as deep as they go. */
+function stepItems(steps: readonly Subtask[], base: StepPath, where: StepPlace): string {
+  const {index, writing} = where;
+  return steps.map((step, i) => {
+    const path = [...base, i];
+    const key = pathKey(path);
+    const parts = step.subtasks ?? [];
+    const adding = where.under === key;
+    const nested = parts.length || adding
+      ? `<ul class="subtask-list is-nested" aria-label="${e(t("Subtasks of {task}", {task: step.text}))}">${stepItems(parts, path, where)}${adding ? `<li class="subtask-compose">${newStepForm(index, path, writing!, parts.length ? t("Another subtask…") : t("First subtask…"), t("New subtask for {task}", {task: step.text}))}</li>` : ""}</ul>`
+      : "";
+    const state = [step.done ? "is-done" : "", parts.length ? "has-steps" : ""].join(" ");
+    if (where.editing === key) {
+      return `<li class="subtask is-editing ${state}" style="--s:${i}"><form class="subtask-form subtask-edit" data-subtask-edit="${index}" data-step="${key}" autocomplete="off"><span class="subtask-form-icon" aria-hidden="true">${icons.edit}</span><input name="subtaskEdit" maxlength="200" value="${e(writing!.draft)}" aria-label="${e(t("New wording for the subtask {subtask}", {subtask: step.text}))}" enterkeyhint="done"><button type="submit" class="subtask-submit" aria-label="${t("Save the subtask")}" title="${t("Save (Enter)")}">${icons.check}</button><button type="button" class="subtask-close" data-subtask-close aria-label="${t("Keep the subtask as it was")}" title="${t("Cancel (Esc)")}">${icons.close}</button></form>${nested}</li>`;
+    }
+    // A broken-down subtask shows how many of its smallest steps are done; checking it checks them all.
+    const counts = parts.length ? stepCounts(parts) : null;
+    const tally = counts ? `<span class="subtask-tally" title="${e(t("{done} of {total} subtasks done", counts))}">${counts.done}/${counts.total}</span>` : "";
+    const breakDown = path.length < DEPTH_LIMIT && !adding
+      ? `<button type="button" class="subtask-split" data-subtask-open="${index}" data-under="${key}" aria-label="${e(t("Break the subtask {subtask} into smaller steps", {subtask: step.text}))}" title="${t("Break it into smaller steps")}">${icons.subtaskAdd}</button>`
+      : "";
+    return `<li class="subtask ${state}" style="--s:${i}"><div class="subtask-row"><label class="subtask-label"><input type="checkbox" data-subtask="${index}" data-step="${key}" ${step.done ? "checked" : ""}><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="subtask-text">${e(step.text)}</span>${tally}</label><span class="subtask-actions">${breakDown}<button type="button" class="subtask-edit-button" data-subtask-edit-open="${index}" data-step="${key}" aria-label="${e(t("Edit the subtask {subtask}", {subtask: step.text}))}" title="${t("Edit")}">${icons.edit}</button><button type="button" class="subtask-remove" data-subtask-remove="${index}" data-step="${key}" aria-label="${e(t("Remove the subtask {subtask}", {subtask: step.text}))}" title="${t("Remove")}">${icons.close}</button></span></div>${nested}</li>`;
+  }).join("");
+}
+
+/** The field for a new subtask: in the task's own list (an empty `parent`), or as a smaller step of a subtask. */
+function newStepForm(index: number, parent: StepPath, writing: SubtaskComposer, placeholder: string, label: string): string {
+  return `<form class="subtask-form" data-subtask-form="${index}" data-under="${pathKey(parent)}" autocomplete="off"><span class="subtask-form-icon" aria-hidden="true">${icons.next}</span><input name="subtaskText" maxlength="200" placeholder="${placeholder}" value="${e(writing.draft)}" aria-label="${e(label)}" enterkeyhint="done"><button type="submit" class="subtask-submit" aria-label="${t("Add the subtask")}" title="${t("Add (Enter)")}">${icons.enter}</button><button type="button" class="subtask-close" data-subtask-close aria-label="${t("Close the new subtask field")}" title="${t("Close (Esc)")}">${icons.close}</button></form>`;
 }
 
 /** A task's importance as a slider: drag it, click along it, or use the arrow keys, and the task's importance

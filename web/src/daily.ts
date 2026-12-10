@@ -6,6 +6,7 @@
 // the fold button.
 import { artwork, delta, ring } from "./charts";
 import { t, tn } from "./i18n";
+import { stepCounts } from "./subtasks";
 import { progressOf, todayProgress } from "./timers";
 import type { DailyOverview, Snapshot, TaskItem } from "./types";
 import { e, formatDate, formatHours, icons, sw, typeSwatch } from "./ui";
@@ -129,15 +130,15 @@ function loadTile(s: Snapshot): string {
 function progressTile(s: Snapshot, now: number, weighted: boolean): string {
   const timed = todayProgress(s, now, weighted);
   const open = openProgress(s.tasks, s.today.date, weighted);
-  const steps = s.tasks.flatMap(task => task.subtasks ?? []);
-  const checked = steps.filter(step => step.done).length;
+  const steps = s.tasks.reduce((sum, task) => { const counts = stepCounts(task.subtasks); return {checked: sum.checked + counts.done, total: sum.total + counts.total}; }, {checked: 0, total: 0});
+  const checked = steps.checked;
   const percent = (value: number | null) => value === null ? "–" : `${Math.round(value * 100)}%`;
   return `<article class="dp-tile dp-progress"><p class="dp-label">${icons.target}${t("Progress")}</p>
       <div class="dp-rings">
         <div class="dp-ring">${ring({value: timed.parts.length ? timed.value : null, size: 86, label: t("Timed work due today: {value}", {value: timed.parts.length ? percent(timed.value) : t("none")}), tone: "sw-violet"})}<span>${t("Timed work due today")}</span></div>
         <div class="dp-ring">${ring({value: open, size: 86, label: t("All open tasks: {percent} done on average", {percent: percent(open)}), tone: "sw-aqua"})}<span>${t("All open tasks")}</span></div>
       </div>
-      ${steps.length ? `<p class="dp-note">${icons.subtasks}${tn("{checked} of {count} subtask checked off", "{checked} of {count} subtasks checked off", steps.length, {checked})}</p>` : ""}
+      ${steps.total ? `<p class="dp-note">${icons.subtasks}${tn("{checked} of {count} subtask checked off", "{checked} of {count} subtasks checked off", steps.total, {checked})}</p>` : ""}
       <p class="dp-fine">${weighted ? `${icons.scale}${t("Weighted by importance")}` : t("Every task counts the same")} · <button type="button" class="text-button" data-page="settings">${t("Change")}</button></p>
     </article>`;
 }

@@ -679,7 +679,7 @@ describe("subtasks", () => {
     expect(steps("Read paper")).toEqual(["Read it"]);
     expect(document.activeElement?.getAttribute("data-subtask-edit-open")).toBe("3");
     // Opening the field for a new subtask afterwards starts it empty.
-    card("Read paper").querySelector<HTMLButtonElement>("[data-subtask-open]")!.click();
+    card("Read paper").querySelector<HTMLButtonElement>(".subtask-add")!.click();
     expect(field().value).toBe("");
     await settle();
     expect(send).not.toHaveBeenCalledWith("task_subtasks", expect.anything());
@@ -702,6 +702,112 @@ describe("subtasks", () => {
     expect(group("Coding").querySelector(".tg-progress b")?.textContent).toBe("100%");
     await settle();
     expect(send).toHaveBeenCalledWith("task_subtasks", {description: "Refactor parser", subtasks: [{text: "Write tests", done: true}, {text: "Fix the edge case", done: true}]});
+  });
+
+  it("breaks a subtask into smaller steps, which then decide whether it is done", async () => {
+    data.tasks[3].subtasks = [{text: "Find the PDF", done: true}, {text: "Read it", done: false}];
+    await renderApp(root, client);
+    const box = (step: string) => card("Read paper").querySelector<HTMLInputElement>(`input[data-subtask][data-step="${step}"]`)!;
+    const toggle = (step: string, done: boolean) => { const input = box(step); input.checked = done; input.dispatchEvent(new Event("change")); };
+    card("Read paper").querySelector<HTMLButtonElement>('[data-subtask-open][data-under="1"]')!.click();
+    // The field opens under the subtask, ready for its first smaller step.
+    expect(document.activeElement).toBe(field());
+    expect(field().form!.dataset.under).toBe("1");
+    expect(field().getAttribute("aria-label")).toBe("New subtask for Read it");
+    write("Introduction");
+    expect(document.activeElement).toBe(field());
+    expect(field().form!.dataset.under).toBe("1");
+    write("Results");
+    expect(steps("Read paper")).toEqual(["Find the PDF", "Read it", "Introduction", "Results"]);
+    const nested = card("Read paper").querySelector(".subtask.has-steps > .subtask-list.is-nested")!;
+    expect([...nested.querySelectorAll(".subtask-text")].map(el => el.textContent)).toEqual(["Introduction", "Results"]);
+    // Progress counts the smallest steps: the PDF, and the two parts of reading it.
+    expect(shown("Read paper")).toBe("33%");
+    expect(card("Read paper").querySelector(".progress-meter")?.getAttribute("aria-valuetext")).toBe("33%, 1 of 3 subtasks done");
+    expect(card("Read paper").querySelector(".subtask.has-steps .subtask-tally")?.textContent).toBe("0/2");
+    field().dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    expect(root.querySelector("form.subtask-form")).toBeNull();
+    expect(document.activeElement).toBe(card("Read paper").querySelector('[data-subtask-open][data-under="1"]'));
+
+    // Checking off every smaller step checks the subtask off too, and unchecking one unchecks it again.
+    toggle("1.0", true);
+    expect(box("1").checked).toBe(false);
+    toggle("1.1", true);
+    expect(box("1").checked).toBe(true);
+    expect(shown("Read paper")).toBe("100%");
+    toggle("1.0", false);
+    expect(box("1").checked).toBe(false);
+    expect(shown("Read paper")).toBe("67%");
+    // Checking the subtask itself checks all its smaller steps, and unchecking it unchecks them.
+    toggle("1", true);
+    expect([box("1.0").checked, box("1.1").checked]).toEqual([true, true]);
+    expect(document.activeElement).toBe(box("1"));
+    toggle("1", false);
+    expect([box("1.0").checked, box("1.1").checked]).toEqual([false, false]);
+    expect(shown("Read paper")).toBe("33%");
+    await settle();
+    expect(send).toHaveBeenLastCalledWith("task_subtasks", {description: "Read paper", subtasks: [
+      {text: "Find the PDF", done: true},
+      {text: "Read it", done: false, subtasks: [{text: "Introduction", done: false}, {text: "Results", done: false}]}
+    ]});
+    // A smaller step is reworded like any subtask.
+    card("Read paper").querySelector<HTMLButtonElement>('[data-subtask-edit-open][data-step="1.1"]')!.click();
+    const editor = card("Read paper").querySelector<HTMLInputElement>('form[data-subtask-edit] [name="subtaskEdit"]')!;
+    expect(editor.value).toBe("Results");
+    editor.value = "Discussion";
+    editor.form!.dispatchEvent(new Event("submit", {cancelable: true}));
+    expect(steps("Read paper")).toEqual(["Find the PDF", "Read it", "Introduction", "Discussion"]);
+    expect(document.activeElement?.getAttribute("data-step")).toBe("1.1");
+  });
+
+  it("removes a subtask with its smaller steps, and Undo brings them all back", async () => {
+    const tree: Subtask[] = [{text: "Methods", done: false, subtasks: [{text: "Data", done: true}, {text: "Plots", done: false}]}, {text: "Proofread", done: false}];
+    data.tasks[3].subtasks = structuredClone(tree);
+    await renderApp(root, client);
+    expect(shown("Read paper")).toBe("33%");
+    card("Read paper").querySelector<HTMLButtonElement>('[data-subtask-remove][data-step="0"]')!.click();
+    expect(steps("Read paper")).toEqual(["Proofread"]);
+    expect(shown("Read paper")).toBe("0%");
+    expect(root.querySelector("#notice .notice-text")?.textContent).toBe("Removed the subtask “Methods” and the 2 smaller steps in it.");
+    root.querySelector<HTMLButtonElement>("[data-notice-undo]")!.click();
+    await flush();
+    expect(steps("Read paper")).toEqual(["Methods", "Data", "Plots", "Proofread"]);
+    await settle();
+    expect(send).toHaveBeenLastCalledWith("task_subtasks", {description: "Read paper", subtasks: tree});
+
+    // Taking out the last unchecked smaller step leaves the subtask done, and focus on the step before it.
+    card("Read paper").querySelector<HTMLButtonElement>('[data-subtask-remove][data-step="0.1"]')!.click();
+    expect(root.querySelector("#notice .notice-text")?.textContent).toBe("Removed the subtask “Plots”.");
+    expect(card("Read paper").querySelector<HTMLInputElement>('input[data-subtask][data-step="0"]')!.checked).toBe(true);
+    expect(document.activeElement?.getAttribute("data-step")).toBe("0.0");
+    // Without smaller steps left, focus goes to breaking the subtask down again.
+    card("Read paper").querySelector<HTMLButtonElement>('[data-subtask-remove][data-step="0.0"]')!.click();
+    expect(document.activeElement).toBe(card("Read paper").querySelector('[data-subtask-open][data-under="0"]'));
+    expect(card("Read paper").querySelector(".subtask-list.is-nested")).toBeNull();
+  });
+
+  it("breaks subtasks down five levels deep", async () => {
+    const nest = (levels: number): Subtask[] => levels ? [{text: `Level ${6 - levels}`, done: false, subtasks: nest(levels - 1)}] : [];
+    data.tasks[3].subtasks = nest(5).map(step => ({...step}));
+    await renderApp(root, client);
+    expect(steps("Read paper")).toEqual(["Level 1", "Level 2", "Level 3", "Level 4", "Level 5"]);
+    expect(card("Read paper").querySelector('[data-subtask-open][data-under="0.0.0.0"]')).not.toBeNull();
+    expect(card("Read paper").querySelector('[data-subtask-open][data-under="0.0.0.0.0"]')).toBeNull();
+  });
+
+  it("offers the next smallest step on the timer, after the subtasks it is part of", async () => {
+    data.tasks[1].subtasks = [{text: "Write tests", done: true}, {text: "Fix it", done: false, subtasks: [{text: "Find the cause", done: true}, {text: "Patch", done: false}]}];
+    await renderApp(root, client);
+    const timer = root.querySelector<HTMLElement>("#timer-strip .timer-task")!;
+    expect(timer.querySelector(".timer-steps-count")?.textContent).toBe("2/3");
+    expect(timer.querySelector(".timer-next-text")?.textContent).toBe("NextFix it › Patch");
+    const next = timer.querySelector<HTMLInputElement>("input[data-subtask]")!;
+    expect(next.dataset.step).toBe("1.1");
+    next.checked = true; next.dispatchEvent(new Event("change"));
+    expect(root.querySelector("#timer-strip .timer-next-done")?.textContent).toBe("Every subtask is done");
+    expect(card("Refactor parser").querySelector<HTMLInputElement>('input[data-subtask][data-step="1"]')!.checked).toBe(true);
+    click('[data-board-view="folded"]');
+    expect(group("Coding").querySelector(".tg-chip.steps")?.textContent).toBe("3/3 subtasks");
   });
 
   it("saves a waiting change before the task is completed", async () => {

@@ -625,6 +625,23 @@ fn put(row: &mut Dict, key: &str, value: Option<&Value>) {
     }
 }
 
+/// A task's subtasks as the model reads them: each step and whether it is done, with the smaller steps it was
+/// broken into as its own `steps`.
+fn step_rows(subtasks: Option<&Value>) -> Vec<Value> {
+    subtasks
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|step| {
+            let mut row = Dict::new();
+            row.insert("step".into(), step.get("text").cloned().unwrap_or(Value::Null));
+            row.insert("done".into(), step.get("done").cloned().unwrap_or(Value::Null));
+            put(&mut row, "steps", Some(&json!(step_rows(step.get("subtasks")))));
+            Value::Object(row)
+        })
+        .collect()
+}
+
 /// The user's situation, as the model reads it.
 pub fn situation() -> WebResult<Value> {
     let snapshot = services::status_snapshot(&Dict::new())?;
@@ -644,13 +661,7 @@ pub fn situation() -> WebResult<Value> {
             if let Some(progress) = task.get("progress").and_then(Value::as_i64).filter(|p| *p > 0) {
                 row.insert("progressPercent".into(), json!(progress));
             }
-            let steps: Vec<Value> = task
-                .get("subtasks")
-                .and_then(Value::as_array)
-                .map(|steps| {
-                    steps.iter().map(|step| json!({"step": step.get("text"), "done": step.get("done")})).collect()
-                })
-                .unwrap_or_default();
+            let steps = step_rows(task.get("subtasks"));
             put(&mut row, "steps", Some(&json!(steps)));
             Value::Object(row)
         })
@@ -1440,6 +1451,25 @@ mod tests {
         );
         let never = |_: &ModelRequest| -> Result<(u16, String), String> { panic!("must not call the model") };
         assert_eq!(suggest_with(&payload(json!({"like": "9"})), &no_lock, &never).unwrap_err().code, "not_found");
+    }
+
+    #[test]
+    fn the_model_sees_subtasks_broken_into_smaller_steps() {
+        let env = env();
+        env.write(
+            "tasks/tasks.json",
+            r#"[{"description": "Write thesis", "priority": 8, "type": "1", "subtasks": [
+                {"text": "Intro", "done": true},
+                {"text": "Methods", "subtasks": [{"text": "Data", "done": true}, {"text": "Plots"}]}]}]"#,
+        );
+        let situation = situation().unwrap();
+        assert_eq!(
+            situation["openTasks"][0]["steps"],
+            json!([
+                {"step": "Intro", "done": true},
+                {"step": "Methods", "done": false, "steps": [{"step": "Data", "done": true}, {"step": "Plots", "done": false}]},
+            ])
+        );
     }
 
     /// A stand-in for the Codex CLI in `env`'s `bin` folder, which is then all

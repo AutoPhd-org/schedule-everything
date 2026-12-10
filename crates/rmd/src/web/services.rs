@@ -77,7 +77,10 @@ pub(crate) fn invalid(message: impl Into<String>) -> WebError {
 
 /// Named marker colors for deadlines; the browser maps each name to a themed hue.
 pub const DEADLINE_COLORS: [&str; 8] = ["blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"];
-pub const SUBTASK_LIMIT: usize = 50;
+/// The most subtasks a task can have, counting the smaller steps they are broken into.
+pub const SUBTASK_LIMIT: usize = 100;
+/// How deep subtasks can nest: a task's own subtasks are level 1.
+pub const SUBTASK_DEPTH_LIMIT: usize = 5;
 pub const SUBTASK_TEXT_LIMIT: usize = 200;
 pub const TASK_TYPE_NAME_LIMIT: usize = 60;
 /// Saved type colors, so a type keeps its color when the types before it change.
@@ -282,9 +285,14 @@ fn closing_action(value: &Value) -> WebResult<String> {
 // Subtasks and progress
 // =============================================================================
 
-/// A task's subtasks as `{"text", "done"}` pairs; unreadable entries are skipped.
+/// A task's subtasks as `{"text", "done"}` pairs; a subtask broken into smaller steps also carries them as its
+/// own `subtasks`, nested as deep as they go. Unreadable entries are skipped.
 fn subtasks_of(task: &Dict) -> Vec<Value> {
-    let Some(Value::Array(raw)) = task.get("subtasks") else {
+    steps_from(task.get("subtasks"))
+}
+
+fn steps_from(raw: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Array(raw)) = raw else {
         return Vec::new();
     };
     raw.iter()
@@ -294,15 +302,35 @@ fn subtasks_of(task: &Dict) -> Vec<Value> {
             if text.is_empty() {
                 return None;
             }
-            Some(json!({"text": text, "done": item.get("done") == Some(&Value::Bool(true))}))
+            Some(step(text, item.get("done") == Some(&Value::Bool(true)), steps_from(item.get("subtasks"))))
         })
         .collect()
 }
 
-/// The share of subtasks done, in whole percent, rounding halves up like the browser.
+/// One subtask. A subtask broken into smaller steps is done exactly when they all are, whatever it said before.
+fn step(text: &str, done: bool, smaller: Vec<Value>) -> Value {
+    if smaller.is_empty() {
+        return json!({"text": text, "done": done});
+    }
+    let done = smaller.iter().all(|item| item["done"] == Value::Bool(true));
+    json!({"text": text, "done": done, "subtasks": smaller})
+}
+
+/// How many of the smallest steps (subtasks not broken down any further) are done, and how many there are.
+fn leaf_counts(subtasks: &[Value]) -> (i64, i64) {
+    subtasks.iter().fold((0, 0), |(done, total), item| match item.get("subtasks").and_then(Value::as_array) {
+        Some(smaller) if !smaller.is_empty() => {
+            let (more_done, more) = leaf_counts(smaller);
+            (done + more_done, total + more)
+        }
+        _ => (done + i64::from(item["done"] == Value::Bool(true)), total + 1),
+    })
+}
+
+/// The share of the smallest steps done, in whole percent, rounding halves up like the browser. A subtask
+/// broken into smaller steps counts through them.
 fn subtask_progress(subtasks: &[Value]) -> i64 {
-    let total = subtasks.len() as i64;
-    let done = subtasks.iter().filter(|item| item["done"] == Value::Bool(true)).count() as i64;
+    let (done, total) = leaf_counts(subtasks);
     (200 * done + total).div_euclid(2 * total)
 }
 
@@ -322,15 +350,25 @@ fn task_progress_of(task: &Dict) -> i64 {
     progress.clamp(0, 100)
 }
 
+/// A payload's `subtasks`, each `{"text", "done"}` with any smaller steps as its own `subtasks`.
 pub(crate) fn require_subtasks(payload: &Dict) -> WebResult<Vec<Value>> {
     let Some(Value::Array(raw)) = payload.get("subtasks") else {
         return Err(invalid("subtasks must be a list."));
     };
-    if raw.len() > SUBTASK_LIMIT {
-        return Err(invalid(format!("a task can have at most {SUBTASK_LIMIT} subtasks.")));
+    require_steps(raw, 1, &mut 0)
+}
+
+/// The subtasks at `depth` (1 for a task's own), counting every one seen so far in `count`.
+fn require_steps(raw: &[Value], depth: usize, count: &mut usize) -> WebResult<Vec<Value>> {
+    if depth > SUBTASK_DEPTH_LIMIT && !raw.is_empty() {
+        return Err(invalid(format!("subtasks can nest at most {SUBTASK_DEPTH_LIMIT} levels deep.")));
     }
-    let mut subtasks = Vec::new();
+    let mut steps = Vec::new();
     for item in raw {
+        *count += 1;
+        if *count > SUBTASK_LIMIT {
+            return Err(invalid(format!("a task can have at most {SUBTASK_LIMIT} subtasks.")));
+        }
         let text = match item.as_object().and_then(|m| m.get("text")) {
             Some(Value::String(text)) if !py_strip(text).is_empty() => py_strip(text).to_string(),
             _ => return Err(invalid("every subtask needs text.")),
@@ -343,9 +381,14 @@ pub(crate) fn require_subtasks(payload: &Dict) -> WebResult<Vec<Value>> {
             Some(Value::Bool(done)) => *done,
             Some(_) => return Err(invalid("a subtask is either done or not: use true or false.")),
         };
-        subtasks.push(json!({"text": text, "done": done}));
+        let smaller = match item.get("subtasks") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(smaller)) => require_steps(smaller, depth + 1, count)?,
+            Some(_) => return Err(invalid("a subtask's own subtasks must be a list.")),
+        };
+        steps.push(step(&text, done, smaller));
     }
-    Ok(subtasks)
+    Ok(steps)
 }
 
 // =============================================================================
@@ -1019,9 +1062,10 @@ pub fn task_progress(payload: &Dict) -> WebResult {
     Ok(json!({"description": description, "progress": progress}))
 }
 
-/// Replace a task's subtasks (each `{"text", "done"}`); the task's progress
-/// then follows them. Clearing every subtask keeps the last progress as the
-/// task's own. No history entry is written.
+/// Replace a task's subtasks (each `{"text", "done"}`, with any smaller steps
+/// as its own `subtasks`); the task's progress then follows them. Clearing
+/// every subtask keeps the last progress as the task's own. No history entry
+/// is written.
 pub fn task_subtasks(payload: &Dict) -> WebResult {
     let description = require_text(payload, "description")?;
     let subtasks = require_subtasks(payload)?;
