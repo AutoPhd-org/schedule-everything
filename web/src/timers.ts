@@ -10,6 +10,7 @@
 // every second and binds the controls.
 import { deadlineSwatch } from "./calendar";
 import { msg, t, tn } from "./i18n";
+import { nextStep, pathKey, stepCounts } from "./subtasks";
 import type { DeadlineItem, Snapshot, TaskItem } from "./types";
 import { e, formatDate, icons, isoDay, liveClock, parseLocal, sw, typeSwatch } from "./ui";
 
@@ -52,10 +53,11 @@ export function weekEnd(now: number): number {
   return end.getTime();
 }
 export const isOverdue = (task: TaskItem, now: number) => { const at = dueAt(task); return at !== null && at <= now; };
-/** How far along a task is, 0–100: the share of its subtasks done while it has any, or else its own progress. */
+/** How far along a task is, 0–100: the share of its smallest steps done while it has subtasks, or else its own
+ *  progress. */
 export function progressOf(task: Pick<TaskItem, "progress" | "subtasks">): number {
-  const steps = task.subtasks ?? [];
-  if (steps.length) return Math.round(steps.filter(step => step.done).length * 100 / steps.length);
+  const {done, total} = stepCounts(task.subtasks);
+  if (total) return Math.round(done * 100 / total);
   return Math.max(0, Math.min(100, Math.round(task.progress ?? 0)));
 }
 
@@ -244,15 +246,16 @@ function taskTimer(timer: TaskTimer, s: Snapshot, now: number, order: number): s
     </article>`;
 }
 
-/** A task's subtasks on its timer: how many are done, and the next one, ready to check off. */
+/** A task's subtasks on its timer: how many of the smallest steps are done, and the next one, ready to check off,
+ *  after the steps it is part of. */
 function timerSteps(task: TaskItem, index: number): string {
-  const steps = task.subtasks ?? [];
-  if (!steps.length) return "";
-  const done = steps.filter(step => step.done).length;
-  const next = steps.findIndex(step => !step.done);
-  const count = `<span class="timer-steps-count" title="${t("{done} of {total} subtasks done", {done, total: steps.length})}">${icons.subtasks}<b>${done}/${steps.length}</b></span>`;
-  if (next < 0) return `<div class="timer-steps is-done">${count}<span class="timer-next-done">${t("Every subtask is done")}</span></div>`;
-  return `<div class="timer-steps">${count}<label class="timer-next" title="${t("Check off the next subtask")}"><input type="checkbox" data-subtask="${index}" data-step="${next}" aria-label="${e(t("Done: {text}", {text: steps[next].text}))}"><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="timer-next-text"><small>${t("Next")}</small>${e(steps[next].text)}</span></label></div>`;
+  const {done, total} = stepCounts(task.subtasks);
+  if (!total) return "";
+  const next = nextStep(task.subtasks);
+  const count = `<span class="timer-steps-count" title="${t("{done} of {total} subtasks done", {done, total})}">${icons.subtasks}<b>${done}/${total}</b></span>`;
+  if (!next) return `<div class="timer-steps is-done">${count}<span class="timer-next-done">${t("Every subtask is done")}</span></div>`;
+  const trail = next.trail.length ? `<span class="timer-next-trail">${e(next.trail.join(" › "))} ›</span> ` : "";
+  return `<div class="timer-steps">${count}<label class="timer-next" title="${t("Check off the next subtask")}"><input type="checkbox" data-subtask="${index}" data-step="${pathKey(next.path)}" aria-label="${e(t("Done: {text}", {text: [...next.trail, next.step.text].join(" › ")}))}"><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="timer-next-text"><small>${t("Next")}</small>${trail}${e(next.step.text)}</span></label></div>`;
 }
 
 function deadlineTimer(timer: DeadlineTimer, s: Snapshot, now: number, order: number): string {
@@ -270,11 +273,10 @@ function deadlineTimer(timer: DeadlineTimer, s: Snapshot, now: number, order: nu
  *  carries the task's index. With subtasks it is a meter that follows them. */
 export function progressControl(index: number, task: Pick<TaskItem, "description" | "progress" | "subtasks">, className: string): string {
   const progress = progressOf(task);
-  const steps = task.subtasks ?? [];
+  const {done, total} = stepCounts(task.subtasks);
   const full = progress === 100 ? "is-full" : "";
-  if (steps.length) {
-    const done = steps.filter(step => step.done).length;
-    const summary = tn("{done} of {count} subtask done", "{done} of {count} subtasks done", steps.length, {done});
+  if (total) {
+    const summary = tn("{done} of {count} subtask done", "{done} of {count} subtasks done", total, {done});
     return `<div class="progress-control is-auto ${className} ${full}"><span class="progress-label">${t("Progress")}</span><span class="progress-meter" role="progressbar" aria-label="${e(t("Progress of {name}", {name: task.description}))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${e(t("{percent}%, {summary}", {percent: progress, summary}))}" style="--p:${(progress / 100).toFixed(2)}"></span><b>${progress}%</b><span class="progress-auto" data-tip="${e(t("Follows its subtasks: {summary}", {summary}))}">${icons.subtasks}</span></div>`;
   }
   return `<label class="progress-control ${className} ${full}"><span class="progress-label">${t("Progress")}</span><input type="range" class="progress-range" name="progress" data-progress="${index}" min="0" max="100" step="5" value="${progress}" style="--p:${(progress / 100).toFixed(2)}" aria-label="${e(t("Progress of {name}", {name: task.description}))}" aria-valuetext="${progress}%"><b>${progress}%</b></label>`;

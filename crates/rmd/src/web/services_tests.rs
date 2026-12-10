@@ -405,7 +405,7 @@ fn subtasks_drive_a_tasks_progress() {
     assert!(tasks()[0].get("progress").is_none());
 
     let long = "x".repeat(201);
-    let many: Vec<Value> = (0..51).map(|i| json!({"text": i.to_string()})).collect();
+    let many: Vec<Value> = (0..101).map(|i| json!({"text": i.to_string()})).collect();
     for bad in [
         json!("Outline"),
         json!([{"text": ""}]),
@@ -418,6 +418,94 @@ fn subtasks_drive_a_tasks_progress() {
         assert_eq!(code(set("Write the paper", bad)), "invalid_input");
     }
     assert_eq!(code(set("Missing", json!([]))), "not_found");
+}
+
+#[test]
+fn subtasks_break_down_into_smaller_steps() {
+    let env = task_env(json!([{"description": "Write thesis", "priority": 8, "type": "1"}]), json!([]));
+    let tasks = || read_json(&env, "tasks/tasks.json");
+    let set = |subtasks: Value| task_subtasks(&payload(json!({"description": "Write thesis", "subtasks": subtasks})));
+
+    // Progress counts the smallest steps: here one of four, so a broken-down chapter weighs as its parts.
+    let result = set(json!([
+        {"text": "Introduction", "done": true},
+        {"text": "Methods", "done": true, "subtasks": [
+            {"text": "Data", "done": false},
+            {"text": "Analysis", "done": false, "subtasks": [{"text": "Stats", "done": false}, {"text": "Plots", "subtasks": []}]},
+        ]},
+    ]))
+    .unwrap();
+    // A subtask with smaller steps is done exactly when they all are; an empty list of them is dropped.
+    assert_eq!(
+        result["subtasks"],
+        json!([
+            {"text": "Introduction", "done": true},
+            {"text": "Methods", "done": false, "subtasks": [
+                {"text": "Data", "done": false},
+                {"text": "Analysis", "done": false, "subtasks": [
+                    {"text": "Stats", "done": false}, {"text": "Plots", "done": false}
+                ]},
+            ]},
+        ])
+    );
+    assert_eq!(result["progress"], json!(25));
+    assert_eq!(tasks()[0]["subtasks"], result["subtasks"]);
+    assert_eq!(sorted_tasks()[0]["subtasks"], result["subtasks"]);
+
+    // Every smallest step done finishes the steps above them and the task.
+    let all_done = set(json!([
+        {"text": "Introduction", "done": true},
+        {"text": "Methods", "done": false, "subtasks": [
+            {"text": "Data", "done": true},
+            {"text": "Analysis", "subtasks": [{"text": "Stats", "done": true}, {"text": "Plots", "done": true}]},
+        ]},
+    ]))
+    .unwrap();
+    assert_eq!(all_done["progress"], json!(100));
+    assert_eq!(all_done["subtasks"][1]["done"], json!(true));
+    assert_eq!(all_done["subtasks"][1]["subtasks"][1]["done"], json!(true));
+
+    // A file edited by hand reads the same way, skipping steps without text at any depth.
+    let by_hand = json!([{"description": "Write thesis", "priority": 8, "type": "1", "subtasks": [
+        {"text": "Methods", "done": true, "subtasks": [{"text": "Data", "done": true}, {"text": " "}, {"text": "Plots"}]},
+    ]}]);
+    env.write("tasks/tasks.json", &by_hand.to_string());
+    let row = &sorted_tasks()[0];
+    assert_eq!(
+        row["subtasks"][0],
+        json!({"text": "Methods", "done": false, "subtasks": [
+            {"text": "Data", "done": true}, {"text": "Plots", "done": false}
+        ]})
+    );
+    assert_eq!(row["progress"], json!(50));
+
+    // Subtasks nest five levels deep, and a task holds at most 100 in all.
+    let nest = |levels: usize| {
+        (0..levels)
+            .fold(json!([]), |inner, level| json!([{"text": format!("Level {}", levels - level), "subtasks": inner}]))
+    };
+    assert!(set(nest(5)).is_ok());
+    let error = set(nest(6)).unwrap_err();
+    assert_eq!(error.message, "subtasks can nest at most 5 levels deep.");
+    let crowd: Vec<Value> = (0..10).map(|i| json!({"text": format!("Part {i}"), "subtasks": (0..9).map(|j| json!({"text": format!("Bit {j}")})).collect::<Vec<_>>()})).collect();
+    assert!(set(Value::Array(crowd.clone())).is_ok());
+    let mut more = crowd;
+    more.push(json!({"text": "One too many"}));
+    let error = set(Value::Array(more)).unwrap_err();
+    assert_eq!(error.message, "a task can have at most 100 subtasks.");
+    for bad in
+        [json!([{"text": "Methods", "subtasks": "Data"}]), json!([{"text": "Methods", "subtasks": [{"text": ""}]}])]
+    {
+        assert_eq!(code(set(bad)), "invalid_input");
+    }
+
+    // New tasks can come broken down too.
+    let added = task_add(&payload(json!({"description": "Plan trip", "priority": 5, "subtasks": [
+        {"text": "Book", "subtasks": [{"text": "Flights", "done": true}, {"text": "Hotel"}]},
+    ]})))
+    .unwrap();
+    assert_eq!(added["progress"], json!(50));
+    assert_eq!(added["subtasks"][0]["subtasks"][1], json!({"text": "Hotel", "done": false}));
 }
 
 #[test]

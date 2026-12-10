@@ -132,6 +132,8 @@ describe("which timers run", () => {
     expect(progressOf({progress: 30, subtasks: [{text: "a", done: true}, {text: "b", done: false}, {text: "c", done: false}]})).toBe(33);
     expect(progressOf({subtasks: Array.from({length: 8}, (_, i) => ({text: String(i), done: i === 0}))})).toBe(13);
     expect(progressOf({progress: 30, subtasks: []})).toBe(30);
+    // A subtask broken into smaller steps counts through them: one of the three smallest steps here.
+    expect(progressOf({subtasks: [{text: "a", done: true}, {text: "b", done: true, subtasks: [{text: "b1", done: false}, {text: "b2", done: false}]}]})).toBe(33);
   });
 
   it("formats running clocks", () => {

@@ -4,7 +4,7 @@
 // sums up the day. The theme follows the workload (workload.ts) unless that is turned off in Settings.
 import { defaultGalleryFilter, filterHistory, galleryGroups, galleryView, lightbox, peekCard, weeklyView, type GalleryFilter, type HistoryLayout, type HistoryStatus, type HistorySort } from "./activity";
 import { bindDuePicker, duePicker } from "./due-picker";
-import { boardGroups, boardOrder, boardTaskCard, editedStep, foldSwitch, groupTasks, layoutSwitch, masonry, setBoardHooks, spreadOut, taskBoard, typeShelf, type BoardView, type Composer, type SubtaskComposer, type SuggestionFeedback } from "./board";
+import { boardGroups, boardOrder, boardTaskCard, foldSwitch, groupTasks, layoutSwitch, masonry, setBoardHooks, spreadOut, taskBoard, typeShelf, type BoardView, type Composer, type SubtaskComposer, type SuggestionFeedback } from "./board";
 import { conferenceSwatch, deadlineSwatch, repeatBadge, repeatOptions, yearCalendar, type CalendarState, type ConferenceView } from "./calendar";
 import { ring } from "./charts";
 import { dayPanel, dayProgress } from "./daily";
@@ -15,6 +15,7 @@ import { bindCategoryPanel, bindPluginControls, bindPluginPage, bindPluginTimers
 import { loadPrefs, savePrefs, type BoardLayout, type PrefKey, type Prefs } from "./prefs";
 import { bindReminders, isReminders, remindersCard, type RemindersData, type RemindersPatch } from "./reminders";
 import { applyTheme, setThemePreference, themePreference, type ThemePreference } from "./theme";
+import { addUnder, countSteps, findStep, insertAt, parsePath, pathKey, removeAt, renameAt, setDone, settle, stepAt, SUBTASK_LIMIT, type StepPath } from "./subtasks";
 import { clockText, defaultDue, dialDash, progressOf, pruneClosed, runway, timerStrip, urgency } from "./timers";
 import { bindTooltips } from "./tooltip";
 import { bindTree, scrollTreeTo, treeView } from "./tree";
@@ -211,7 +212,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     }
     for (const [description, steps] of subtasksPending) {
       const task = state.snapshot.tasks.find(item => item.description === description);
-      if (task) { task.subtasks = steps.map(step => ({...step})); task.progress = progressOf(task); }
+      if (task) { task.subtasks = settle(steps); task.progress = progressOf(task); }
     }
     [state.workspace] = await Promise.all([request<Workspace>("workspace_info"), state.page === "today" ? loadDaily() : null]);
     // The language is a setting the CLI can change too, so every reload picks it up.
@@ -807,7 +808,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     if (!task) return;
     const before = progressOf(task);
     const load = workload(s.tasks, s.today.date);
-    task.subtasks = change((task.subtasks ?? []).map(step => ({...step})));
+    task.subtasks = settle(change(settle(task.subtasks ?? [])));
     task.progress = progressOf(task);
     refreshProgress(s, focus);
     if (task.progress !== before) progressFeedback(s, load, at);
@@ -816,59 +817,79 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       if (card) burst(card.querySelector(".complete-button") ?? card, 26);
     }
     const {description} = task;
-    const steps = task.subtasks.map(step => ({...step}));
+    const steps = settle(task.subtasks);
     subtasksPending.set(description, steps);
     later(`subtasks\n${description}`, () => {
-      const settle = () => { if (subtasksPending.get(description) === steps) subtasksPending.delete(description); };
-      queue(() => request("task_subtasks", {description, subtasks: steps})).then(settle, (error: unknown) => { settle(); failed(error); });
+      const settled = () => { if (subtasksPending.get(description) === steps) subtasksPending.delete(description); };
+      queue(() => request("task_subtasks", {description, subtasks: steps})).then(settled, (error: unknown) => { settled(); failed(error); });
     });
   }
-  /** Checking subtasks off (on a card or a timer), removing them (Undo brings one back), and adding them. */
+  /** The task and the subtask a control on the board is for, from its `data-step` path. */
+  function stepOf(s: Snapshot, index: number, key: string | undefined) {
+    const task = s.tasks[index];
+    const path = parsePath(key);
+    const step = task && path ? stepAt(task.subtasks, path) : undefined;
+    return task && path && step ? {task, path, step} : null;
+  }
+  /** The button that opens the field for a new subtask: in the task's own list, or under the subtask at `parent`. */
+  const openButton = (index: number, parent: StepPath = []) => parent.length ? `#board-area [data-subtask-open="${index}"][data-under="${pathKey(parent)}"]` : `#board-area [data-subtask-open="${index}"]:not([data-under])`;
+  /** Checking subtasks off (on a card or a timer), removing them (Undo brings one back), and adding them. A
+   *  subtask broken into smaller steps checks and unchecks them all, and goes with them when it is removed. */
   function bindSubtasks(scope: ParentNode, s: Snapshot) {
     scope.querySelectorAll<HTMLInputElement>("input[data-subtask]").forEach(box => box.onchange = () => {
       const index = Number(box.dataset.subtask);
-      const step = Number(box.dataset.step);
+      const path = parsePath(box.dataset.step);
+      if (!path) return;
       const done = box.checked;
       const inTimers = !!box.closest("#timer-strip");
-      const row = box.closest(".subtask, .timer-next") ?? box;
+      const row = box.closest(".subtask-row, .timer-next") ?? box;
       if (done) burst(row, 10);
       const mark = row.querySelector(".subtask-box") ?? box;
       // In a timer the next subtask takes the checked one's place, so focus moves on to it.
-      changeSubtasks(s, index, steps => steps.map((item, i) => i === step ? {...item, done} : item),
-        inTimers ? `#timer-strip input[data-subtask="${index}"]` : `#board-area input[data-subtask="${index}"][data-step="${step}"]`, centerOf(mark));
+      changeSubtasks(s, index, steps => setDone(steps, path, done),
+        inTimers ? `#timer-strip input[data-subtask="${index}"]` : `#board-area input[data-subtask="${index}"][data-step="${pathKey(path)}"]`, centerOf(mark));
     });
     scope.querySelectorAll<HTMLButtonElement>("[data-subtask-remove]").forEach(btn => btn.onclick = () => {
       const index = Number(btn.dataset.subtaskRemove);
-      const step = Number(btn.dataset.step);
-      const task = s.tasks[index];
-      const removed = task?.subtasks?.[step];
-      if (!task || !removed) return;
-      const left = task.subtasks!.length - 1;
-      changeSubtasks(s, index, steps => steps.filter((_, i) => i !== step),
-        left ? `#board-area [data-subtask-remove="${index}"][data-step="${Math.min(step, left - 1)}"]` : `#board-area [data-subtask-open="${index}"]`, centerOf(btn));
-      offerUndo(t("Removed the subtask “{subtask}”.", {subtask: removed.text}), async () => {
+      const found = stepOf(s, index, btn.dataset.step);
+      if (!found) return;
+      const {task, path, step: removed} = found;
+      const parent = path.slice(0, -1);
+      const left = (parent.length ? stepAt(task.subtasks, parent)?.subtasks?.length ?? 1 : task.subtasks!.length) - 1;
+      // Focus moves to the subtask that takes its place, else the one before it, else to adding one where it was.
+      const focus = left ? `#board-area [data-subtask-remove="${index}"][data-step="${pathKey([...parent, Math.min(path[path.length - 1], left - 1)])}"]` : openButton(index, parent);
+      changeSubtasks(s, index, steps => removeAt(steps, path), focus, centerOf(btn));
+      const inside = countSteps(removed.subtasks);
+      const notice = inside
+        ? tn("Removed the subtask “{subtask}” and the smaller step in it.", "Removed the subtask “{subtask}” and the {count} smaller steps in it.", inside, {subtask: removed.text})
+        : t("Removed the subtask “{subtask}”.", {subtask: removed.text});
+      offerUndo(notice, async () => {
         const current = state.snapshot!;
         const at = current.tasks.findIndex(item => item.description === task.description);
         if (at < 0) throw new Error(t("“{task}” is no longer on your list.", {task: task.description}));
-        changeSubtasks(current, at, steps => [...steps.slice(0, step), removed, ...steps.slice(step)]);
+        changeSubtasks(current, at, steps => insertAt(steps, path, removed));
         state.notice = t("“{subtask}” is back.", {subtask: removed.text});
       });
       status();
     });
     scope.querySelectorAll<HTMLButtonElement>("[data-subtask-open]").forEach(btn => btn.onclick = () => {
-      const task = s.tasks[Number(btn.dataset.subtaskOpen)];
+      const index = Number(btn.dataset.subtaskOpen);
+      const task = s.tasks[index];
       if (!task) return;
+      // On a subtask, the new step is one of its smaller steps.
+      const under = btn.dataset.under === undefined ? null : stepOf(s, index, btn.dataset.under);
+      if (btn.dataset.under !== undefined && !under) return;
+      const parent = under ? {path: under.path, text: under.step.text} : undefined;
       const previous = state.board.subtaskComposer;
-      state.board.subtaskComposer = {task: task.description, draft: previous?.task === task.description && !previous.edit ? previous.draft : ""};
+      const same = previous?.task === task.description && !previous.edit && pathKey(previous.parent?.path ?? []) === pathKey(parent?.path ?? []);
+      state.board.subtaskComposer = {task: task.description, draft: same ? previous!.draft : "", ...(parent ? {parent} : {})};
       redrawBoard(s);
-      root.querySelector<HTMLInputElement>('#board-area form.subtask-form [name="subtaskText"]')?.focus();
+      root.querySelector<HTMLInputElement>(`#board-area form[data-subtask-form="${index}"] [name="subtaskText"]`)?.focus();
     });
     scope.querySelectorAll<HTMLButtonElement>("[data-subtask-edit-open]").forEach(btn => btn.onclick = () => {
-      const task = s.tasks[Number(btn.dataset.subtaskEditOpen)];
-      const step = Number(btn.dataset.step);
-      const text = task?.subtasks?.[step]?.text;
-      if (!task || text === undefined) return;
-      state.board.subtaskComposer = {task: task.description, draft: text, edit: {step, text}};
+      const found = stepOf(s, Number(btn.dataset.subtaskEditOpen), btn.dataset.step);
+      if (!found) return;
+      state.board.subtaskComposer = {task: found.task.description, draft: found.step.text, edit: {path: found.path, text: found.step.text}};
       redrawBoard(s);
       const input = root.querySelector<HTMLInputElement>('#board-area form[data-subtask-edit] [name="subtaskEdit"]');
       input?.focus();
@@ -880,16 +901,17 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
   /** The field that rewords a subtask: Enter saves the new wording (Undo puts the old one back), Escape keeps it. */
   function bindSubtaskEdit(form: HTMLFormElement, s: Snapshot) {
     const index = Number(form.dataset.subtaskEdit);
-    const step = Number(form.dataset.step);
-    const task = s.tasks[index];
+    const found = stepOf(s, index, form.dataset.step);
     const input = form.querySelector<HTMLInputElement>('[name="subtaskEdit"]')!;
-    const before = task?.subtasks?.[step]?.text;
-    if (!task || before === undefined) return;
+    if (!found) return;
+    const {task, path} = found;
+    const before = found.step.text;
+    const editButton = `#board-area [data-subtask-edit-open="${index}"][data-step="${pathKey(path)}"]`;
     const mine = () => state.board.subtaskComposer?.task === task.description && state.board.subtaskComposer.edit ? state.board.subtaskComposer : null;
     const close = () => {
       state.board.subtaskComposer = null;
       redrawBoard(s);
-      root.querySelector<HTMLElement>(`#board-area [data-subtask-edit-open="${index}"][data-step="${step}"]`)?.focus({preventScroll: true});
+      root.querySelector<HTMLElement>(editButton)?.focus({preventScroll: true});
     };
     input.addEventListener("input", () => { const writing = mine(); if (writing) writing.draft = input.value; });
     form.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); close(); } });
@@ -906,28 +928,30 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       }
       if (text === before) { close(); return; }
       state.board.subtaskComposer = null;
-      changeSubtasks(s, index, steps => steps.map((item, i) => i === step ? {...item, text} : item), `#board-area [data-subtask-edit-open="${index}"][data-step="${step}"]`);
+      changeSubtasks(s, index, steps => renameAt(steps, path, text), editButton);
       offerUndo(t("Renamed the subtask “{before}” to “{after}”.", {before, after: text}), async () => {
         const current = state.snapshot!;
         const at = current.tasks.findIndex(item => item.description === task.description);
-        const where = at < 0 ? -1 : editedStep(current.tasks[at].subtasks ?? [], {step, text});
-        if (where < 0) throw new Error(t("“{task}” is no longer on your list.", {task: task.description}));
-        changeSubtasks(current, at, steps => steps.map((item, i) => i === where ? {...item, text: before} : item));
+        const where = at < 0 ? null : findStep(current.tasks[at].subtasks, {path, text});
+        if (!where) throw new Error(t("“{task}” is no longer on your list.", {task: task.description}));
+        changeSubtasks(current, at, steps => renameAt(steps, where, before));
         state.notice = t("“{subtask}” is back.", {subtask: before});
       });
       status();
     });
   }
+  /** The field for new subtasks, in the task's own list or under one of its subtasks. It stays open for the next. */
   function bindSubtaskForm(form: HTMLFormElement, s: Snapshot) {
     const index = Number(form.dataset.subtaskForm);
     const task = s.tasks[index];
     const input = form.querySelector<HTMLInputElement>('[name="subtaskText"]')!;
-    if (!task) return;
+    const parent = form.dataset.under ? parsePath(form.dataset.under) : [];
+    if (!task || !parent) return;
     const mine = () => state.board.subtaskComposer?.task === task.description && !state.board.subtaskComposer.edit ? state.board.subtaskComposer : null;
     const close = () => {
       state.board.subtaskComposer = null;
       redrawBoard(s);
-      root.querySelector<HTMLElement>(`#board-area [data-subtask-open="${index}"]`)?.focus({preventScroll: true});
+      root.querySelector<HTMLElement>(openButton(index, parent))?.focus({preventScroll: true});
     };
     input.addEventListener("input", () => { const writing = mine(); if (writing) writing.draft = input.value; });
     form.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); close(); } });
@@ -935,8 +959,8 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     form.addEventListener("submit", event => {
       event.preventDefault();
       const text = input.value.trim();
-      if (!text || (task.subtasks?.length ?? 0) >= 50) {
-        if (text) { state.notice = t("A task can have at most {max} subtasks.", {max: 50}); status(); }
+      if (!text || countSteps(task.subtasks) >= SUBTASK_LIMIT) {
+        if (text) { state.notice = t("A task can have at most {max} subtasks.", {max: SUBTASK_LIMIT}); status(); }
         form.classList.remove("shake");
         void form.offsetWidth;
         form.classList.add("shake");
@@ -945,8 +969,8 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
       }
       const writing = mine();
       if (writing) writing.draft = "";
-      // The field stays open for the next one.
-      changeSubtasks(s, index, steps => [...steps, {text, done: false}], '#board-area form.subtask-form [name="subtaskText"]', centerOf(input));
+      // The field stays open for the next one, under the same subtask.
+      changeSubtasks(s, index, steps => addUnder(steps, parent, {text, done: false}), `#board-area form[data-subtask-form="${index}"] [name="subtaskText"]`, centerOf(input));
     });
   }
   const timerOptions = (s: Snapshot) => ({snapshot: s, now: Date.now(), closed: state.closedTimers, weighted: state.prefs.weighted, week: state.prefs.weekTimers, extras: pluginTimers(s, Date.now())});

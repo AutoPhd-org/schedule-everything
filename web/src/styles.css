@@ -627,8 +627,9 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 /* A task's checklist. */
 .subtasks { display: grid; gap: 4px; margin: 10px 0 0 32px; }
 .subtask-list { list-style: none; display: grid; gap: 1px; margin: 0; padding: 4px; border-radius: 16px; background: color-mix(in oklab, var(--c) 6%, var(--surface-alt)); }
-.subtask { position: relative; display: flex; align-items: center; border-radius: 12px; transition: background .2s; }
-.subtask:hover { background: var(--surface-solid); }
+.subtask { position: relative; }
+.subtask-row { display: flex; align-items: center; border-radius: 12px; transition: background .2s; }
+.subtask-row:hover { background: var(--surface-solid); }
 .subtask-label { position: relative; flex: 1; min-width: 0; flex-direction: row; align-items: flex-start; gap: 9px; margin: 0; padding: 6px 4px 6px 8px; font-size: 12.5px; color: var(--text); cursor: pointer; }
 .subtask-label input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .subtask-box { display: grid; place-items: center; flex-shrink: 0; width: 18px; height: 18px; margin-top: 1px; border-radius: 6px; border: 2px solid color-mix(in oklab, var(--c) 55%, var(--line-strong)); background: var(--surface-solid); color: transparent; transition: background .25s, border-color .25s, color .2s, transform .4s var(--spring); }
@@ -637,19 +638,27 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .subtask-label input:focus-visible + .subtask-box { outline: 3px solid var(--accent); outline-offset: 2px; }
 .subtask-label:hover .subtask-box { border-color: var(--c); }
 .subtask-text { line-height: 1.45; overflow-wrap: anywhere; transition: color .25s; }
-.subtask.is-done .subtask-text { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; text-decoration-color: color-mix(in oklab, var(--c) 60%, var(--muted)); }
+.subtask.is-done > .subtask-row .subtask-text { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; text-decoration-color: color-mix(in oklab, var(--c) 60%, var(--muted)); }
 /* Each subtask can be reworded or removed. The buttons stay faintly in view, so they can be found without
    hovering, and come forward on the row under the pointer or with keyboard focus. */
 .subtask-actions { display: flex; align-items: center; flex-shrink: 0; margin-right: 3px; opacity: .5; transition: opacity .2s; }
-.subtask:hover .subtask-actions, .subtask-actions:focus-within { opacity: 1; }
+.subtask-row:hover .subtask-actions, .subtask-actions:focus-within { opacity: 1; }
 @media (hover: none) { .subtask-actions { opacity: .8; } }
-.subtask-edit-button, .subtask-remove { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .35s var(--spring); }
-.subtask-edit-button svg, .subtask-remove svg { width: 13px; height: 13px; }
-.subtask-edit-button:hover { background: color-mix(in oklab, var(--c) 14%, var(--surface-solid)); color: var(--text); transform: rotate(-10deg); }
+.subtask-split, .subtask-edit-button, .subtask-remove { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .35s var(--spring); }
+.subtask-split svg, .subtask-edit-button svg, .subtask-remove svg { width: 13px; height: 13px; }
+.subtask-split:hover, .subtask-edit-button:hover { background: color-mix(in oklab, var(--c) 14%, var(--surface-solid)); color: var(--text); transform: rotate(-10deg); }
 .subtask-remove:hover { background: color-mix(in oklab, var(--critical) 12%, var(--surface-solid)); color: var(--critical-ink); }
 /* Rewording a subtask: its row becomes a field in place. */
-.subtask.is-editing { display: block; padding: 2px 0; }
-.subtask.is-editing:hover { background: none; }
+.subtask.is-editing { padding: 2px 0; }
+/* A subtask broken into smaller steps: they hang below it on a thread in the type's color, one level in for each
+   level down, and the subtask says how many of its smallest steps are done. */
+.subtask.has-steps > .subtask-row .subtask-text { font-weight: 650; }
+.subtask-tally { flex-shrink: 0; align-self: center; margin-left: auto; padding: 1px 7px; border-radius: 99px; background: color-mix(in oklab, var(--c) 12%, var(--surface-solid)); font: 720 10.5px/1.5 var(--display); color: var(--muted); font-variant-numeric: tabular-nums; }
+.subtask.is-done > .subtask-row .subtask-tally { background: color-mix(in oklab, var(--good-strong) 16%, var(--surface-solid)); color: var(--text); }
+.subtask-list.is-nested { gap: 1px; margin: 1px 0 3px 17px; padding: 0 0 0 7px; border-radius: 0; background: none; border-left: 1.5px solid color-mix(in oklab, var(--c) 30%, var(--line)); }
+.subtask-list.is-nested .subtask-label { padding-top: 5px; padding-bottom: 5px; font-size: 12px; }
+.subtask.is-done > .subtask-list.is-nested { border-left-color: color-mix(in oklab, var(--good-strong) 45%, var(--line)); }
+.subtask-compose { padding: 2px 0; }
 .subtasks.is-done .subtask-list { background: color-mix(in oklab, var(--good-strong) 9%, var(--surface-alt)); }
 .subtask-add { display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 5px 10px 5px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 650; transition: background .2s, color .2s; }
 .subtask-add svg { width: 14px; height: 14px; color: var(--c); transition: transform .45s var(--spring); }
@@ -799,6 +808,7 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .timer-next input:focus-visible + .subtask-box { outline: 3px solid var(--accent); outline-offset: 2px; }
 .timer-next:hover .subtask-box { border-color: var(--c); transform: scale(1.12) rotate(-6deg); }
 .timer-next-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timer-next-trail { color: var(--muted); }
 .timer-next-text small { margin-right: 6px; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .timer-steps.is-done { border-style: solid; background: color-mix(in oklab, var(--good-strong) 10%, var(--surface-solid)); }
 .timer-steps.is-done .timer-steps-count svg { color: var(--good-strong); }

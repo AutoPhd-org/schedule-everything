@@ -382,6 +382,17 @@ pencil turns it into a field where **Enter** saves the new wording and **Esc**
 keeps the old one, and **×** removes it (either way, **Undo** in the notice puts
 it back). Removing every subtask keeps the last progress as the task's own.
 
+A subtask can be broken down too: click the checklist button in its row to add
+smaller steps under it, and break those down in turn, up to five levels below
+the task (100 subtasks in all). The smaller steps hang below the subtask, which
+shows how many of them are done. A subtask with smaller steps is done exactly
+when they all are: checking them all off checks it, and checking it checks them
+all (unchecking works the same way). Progress counts the smallest steps, so a
+subtask broken into three steps weighs as three: with **Outline** done and
+**Draft** broken into **Intro**, **Body**, and **Conclusion**, one of four is
+done, 25%. Removing a subtask removes its smaller steps with it, and **Undo**
+brings them all back.
+
 A **timed task** has a time it should be finished by. Click the clock in a
 group's **Add a task** form, turn on **Timed task** in the task form (**New
 task** or **Edit**), or choose **Make it a timed task…** under a task's **More
@@ -405,8 +416,9 @@ Above the board, a row of timers runs, soonest first:
 - **Task timers** (solid cards in the task's type color, with its progress)
   count down to the finish time of every unfinished timed task due by tonight.
   At midnight the row starts over with the next day's timed tasks. A task with
-  subtasks shows how many are done and its next one, which you can check off
-  right on the timer.
+  subtasks shows how many of its smallest steps are done and the next one
+  (after the subtasks it is part of), which you can check off right on the
+  timer.
 - Each timer has a **dial**: a ring that drains as its time runs out, around an
   icon for how close it is. A clock sweeps its hands while there is time; an
   hourglass turns in the last three hours (six for a deadline); an alarm clock

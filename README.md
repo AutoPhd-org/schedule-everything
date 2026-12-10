@@ -184,7 +184,8 @@ run `rmd mode j|p`.
   with more important work first; **spread** places them by workload, the
   heaviest in the middle. Groups keep their places while you work. Add a task
   inside its group, give it a finish-by time, and track it with a progress
-  slider or a checklist of subtasks. **Fold** turns each group into a summary
+  slider or a checklist of subtasks, which break down into smaller steps as
+  many as five levels deep. **Fold** turns each group into a summary
   of its importance, progress, and size. Task types are added, renamed, and
   deleted right on the board.
 - **Suggestions from your agent.** Tasks an agent suggests with

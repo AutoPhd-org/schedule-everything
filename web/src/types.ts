@@ -15,8 +15,9 @@ export type ScheduleEvent = {
   syncable: boolean;
 };
 
-/** One step of a task. While a task has subtasks, its progress is the share of them done. */
-export type Subtask = {text: string; done: boolean};
+/** One step of a task, which can be broken into smaller steps of its own (subtasks.ts). While a task has subtasks,
+ *  its progress is the share of its smallest steps done; a step with smaller steps is done when they all are. */
+export type Subtask = {text: string; done: boolean; subtasks?: Subtask[]};
 
 export type TaskItem = {
   description: string;
