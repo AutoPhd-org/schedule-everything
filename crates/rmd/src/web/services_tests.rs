@@ -719,6 +719,67 @@ fn subtasks_move_within_their_task() {
 }
 
 #[test]
+fn subtasks_move_to_a_place_in_a_list() {
+    let env = task_env(
+        json!([
+            {"description": "Write thesis", "priority": 8, "type": "1", "subtasks": [
+                {"text": "Introduction", "done": true},
+                {"text": "Methods", "done": false, "subtasks": [{"text": "Data", "done": false}, {"text": "Plots", "done": false}]},
+                {"text": "Results", "done": false},
+                {"text": "Discussion", "done": false},
+            ]},
+            {"description": "Read notes", "priority": 3, "type": "2", "subtasks": [{"text": "Skim", "done": false}]},
+        ]),
+        json!([]),
+    );
+    let texts = |list: &Value| {
+        list.as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let steps = || read_json(&env, "tasks/tasks.json")[0]["subtasks"].clone();
+    let original = steps();
+    let reorder = |path: Value, at: usize| {
+        move_item(json!({"description": "Write thesis", "path": path, "into": "Write thesis", "under": [], "at": at}))
+    };
+
+    // Down the list: before the subtask at 3, which moves up one once it is taken out.
+    let result = reorder(json!([0]), 3).unwrap();
+    assert_eq!(texts(&steps()), ["Methods", "Results", "Introduction", "Discussion"]);
+    undo_move(&result).unwrap();
+    assert_eq!(steps(), original);
+    // Up the list, and to the very end.
+    reorder(json!([3]), 0).unwrap();
+    assert_eq!(texts(&steps()), ["Discussion", "Introduction", "Methods", "Results"]);
+    reorder(json!([0]), 4).unwrap();
+    assert_eq!(texts(&steps()), ["Introduction", "Methods", "Results", "Discussion"]);
+    // Right before or after itself is where it already is.
+    for at in [1, 2] {
+        assert_eq!(reorder(json!([1]), at).unwrap_err().message, "“Methods” is already there.");
+    }
+
+    // Among smaller steps, in the same task or from another one.
+    let deeper = |path: Value, into: &str, under: Value, at: usize| {
+        move_item(json!({"description": "Write thesis", "path": path, "into": into, "under": under, "at": at}))
+    };
+    deeper(json!([1, 1]), "Write thesis", json!([1]), 0).unwrap();
+    assert_eq!(texts(&steps()[1]["subtasks"]), ["Plots", "Data"]);
+    deeper(json!([2]), "Write thesis", json!([1]), 1).unwrap();
+    assert_eq!(texts(&steps()[1]["subtasks"]), ["Plots", "Results", "Data"]);
+    assert_eq!(texts(&steps()), ["Introduction", "Methods", "Discussion"]);
+    deeper(json!([0]), "Read notes", json!([]), 0).unwrap();
+    assert_eq!(texts(&read_json(&env, "tasks/tasks.json")[1]["subtasks"]), ["Introduction", "Skim"]);
+    // A place past the end is the end. (Methods is first now.)
+    deeper(json!([0, 0]), "Read notes", json!([]), 9).unwrap();
+    assert_eq!(texts(&read_json(&env, "tasks/tasks.json")[1]["subtasks"]), ["Introduction", "Skim", "Plots"]);
+
+    for bad in [json!(-1), json!("0"), json!(1.5)] {
+        let error = move_item(json!({"description": "Write thesis", "path": [0], "into": "Read notes", "at": bad}));
+        assert_eq!(error.unwrap_err().message, "at must be a place in the list, such as 0.");
+    }
+    let error = move_item(json!({"description": "Write thesis", "path": [0], "type": "3", "at": 0})).unwrap_err();
+    assert_eq!(error.message, "a place in a list (at) needs a task to move into.");
+}
+
+#[test]
 fn timed_tasks_completed_this_week_still_count_toward_the_week() {
     let mut env = task_env(json!([{"description": "Open again", "priority": 5}]), json!([]));
     // Thursday; the week runs Monday 2 November to Sunday 8 November.

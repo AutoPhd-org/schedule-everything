@@ -403,11 +403,16 @@ a drop there would do, or why it can't go there.
   in that type (its own group works too), as important as the task it came
   from, with its smaller steps as its subtasks. Its wording can't be that of a
   task you already have.
-- **On a task**, the task or subtask becomes that task's last subtask; **on a
-  subtask**, the last of its smaller steps. A task brings its subtasks along as
-  smaller steps and is checked if it was at 100%; its importance, finish time,
-  and deferral don't carry over. Five levels and 100 subtasks per task still
-  apply.
+- **On a task**, the task or subtask becomes that task's last subtask; **on the
+  middle of a subtask's row**, the last of its smaller steps. A task brings its
+  subtasks along as smaller steps and is checked if it was at 100%; its
+  importance, finish time, and deferral don't carry over. Five levels and 100
+  subtasks per task still apply.
+- **Near the top or bottom edge of a subtask's row**, it goes right before or
+  after that subtask, and a line between the rows shows where. That is how you
+  put subtasks in another order, in their own list or into another one. Below a
+  subtask that has smaller steps, the line is indented: it goes first among
+  them.
 
 **Undo** in the notice puts everything back as it was, as long as nothing you
 moved has changed since.

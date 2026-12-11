@@ -664,6 +664,13 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .task-group.drop-ok, .shelf-item.drop-ok { background: color-mix(in oklab, var(--c) 20%, var(--surface)); }
 .task-card.drop-ok, .subtask-row.drop-ok { background: color-mix(in oklab, var(--c) 13%, var(--surface-solid)); }
 .subtask-row.drop-ok, .subtask-row.drop-no { outline-offset: 0; }
+/* Near the top or bottom edge of a subtask's row, a drop puts it right before or after that subtask, shown as a
+   line between the rows; below a subtask with smaller steps it goes first among them, so the line is indented. */
+.subtask-row:is(.drop-before, .drop-after, .drop-first) { position: relative; }
+.subtask-row:is(.drop-before, .drop-after, .drop-first)::before { content: ""; position: absolute; z-index: 2; left: 6px; right: 6px; height: 3px; border-radius: 3px; background: color-mix(in oklab, var(--c) 80%, var(--text)); box-shadow: 0 0 0 2px var(--surface-solid); pointer-events: none; }
+.subtask-row.drop-before::before { top: -2px; }
+.subtask-row:is(.drop-after, .drop-first)::before { bottom: -2px; }
+.subtask-row.drop-first::before { left: 30px; }
 /* The label beside the pointer while dragging: what a drop does, in the color of the place under the pointer, or,
    in gray, why it can't go there. */
 .drop-label { position: fixed; z-index: 60; display: flex; align-items: center; gap: 6px; max-width: 300px; padding: 4px 12px 4px 9px; border-radius: 99px; background: color-mix(in oklab, var(--c, var(--accent)) 82%, black); color: #fff; font: 700 12px/1.5 var(--display); white-space: nowrap; pointer-events: none; box-shadow: 0 10px 24px -12px var(--c, var(--accent)); translate: 16px calc(-100% - 10px); animation: drop-hint .25s var(--spring) both; }

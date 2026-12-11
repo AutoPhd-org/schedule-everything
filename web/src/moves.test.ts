@@ -22,8 +22,9 @@ describe("moves", () => {
     expect(asStep(task({subtasks: steps}), [2])).toBeUndefined();
   });
 
-  it("asks the server for a move to a type or into a task", () => {
+  it("asks the server for a move to a type, or into a task, at the end or at a place in a list", () => {
     expect(movePayload({task: "Write thesis", path: []}, {type: "2"})).toEqual({description: "Write thesis", type: "2"});
     expect(movePayload({task: "Write thesis", path: [1, 0]}, {task: "Read paper", under: []})).toEqual({description: "Write thesis", path: [1, 0], into: "Read paper", under: []});
+    expect(movePayload({task: "Write thesis", path: [2]}, {task: "Write thesis", under: [], at: 0})).toEqual({description: "Write thesis", path: [2], into: "Write thesis", under: [], at: 0});
   });
 });

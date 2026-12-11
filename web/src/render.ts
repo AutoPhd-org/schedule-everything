@@ -1112,15 +1112,31 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
 
   /** The task or subtask being dragged by its grip, and the place under the pointer that is lit up, if any. */
   let dragging: DragItem | null = null;
-  let dropTarget: {el: HTMLElement; place: DropPlace; ok: boolean; hint: string | null} | null = null;
-  /** The place on the board an element is part of: a subtask's row, else a task's card, else a type's group or
-   *  its pill on the shelf. */
-  function placeOf(target: EventTarget | null, s: Snapshot): {el: HTMLElement; place: DropPlace} | null {
+  type Spot = {el: HTMLElement; place: DropPlace; mark?: string};
+  let dropTarget: (Spot & {ok: boolean; hint: string | null}) | null = null;
+  const DROP_MARKS = ["drop-ok", "drop-no", "drop-before", "drop-after", "drop-first"];
+  /** The place on the board under the pointer (at height `y`): a subtask's row, else a task's card, else a type's
+   *  group or its pill on the shelf. Near the top edge of a row, the place is right before that subtask, and near its
+   *  bottom edge right after it, or, for a subtask with smaller steps (which hang right below it), first among them;
+   *  `mark` is the line that shows it. */
+  function placeOf(target: EventTarget | null, s: Snapshot, y: number): Spot | null {
     if (!(target instanceof Element)) return null;
     const row = target.closest<HTMLElement>(".subtask-row");
     const box = row?.querySelector<HTMLInputElement>("input[data-subtask]");
-    const under = parsePath(box?.dataset.step);
-    if (row && box && under && s.tasks[Number(box.dataset.subtask)]) return {el: row, place: {task: s.tasks[Number(box.dataset.subtask)].description, under}};
+    const path = parsePath(box?.dataset.step);
+    const owner = s.tasks[Number(box?.dataset.subtask)];
+    if (row && path && owner) {
+      const task = owner.description;
+      const parent = path.slice(0, -1);
+      const index = path[path.length - 1];
+      const rect = row.getBoundingClientRect();
+      const part = rect.height > 0 && Number.isFinite(y) ? (y - rect.top) / rect.height : 0.5;
+      if (part < 0.3) return {el: row, place: {task, under: parent, at: index, beside: "before"}, mark: "drop-before"};
+      if (part > 0.7) return stepAt(owner.subtasks, path)?.subtasks?.length
+        ? {el: row, place: {task, under: path, at: 0}, mark: "drop-first"}
+        : {el: row, place: {task, under: parent, at: index + 1, beside: "after"}, mark: "drop-after"};
+      return {el: row, place: {task, under: path}};
+    }
     const card = target.closest<HTMLElement>(".task-card[data-card]");
     if (card && s.tasks[Number(card.dataset.card)]) return {el: card, place: {task: s.tasks[Number(card.dataset.card)].description, under: []}};
     const group = target.closest<HTMLElement>(".task-group[data-group], .shelf-item[data-group]");
@@ -1128,15 +1144,15 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
   }
   /** Light up the place under the pointer, and have the label beside the pointer say what a drop does there or
    *  why it can't go there. */
-  function markDrop(found: {el: HTMLElement; place: DropPlace} | null, s: Snapshot): boolean {
+  function markDrop(found: Spot | null, s: Snapshot): boolean {
     const verdict = found && dragging ? dropVerdict(s, dragging, found.place) : null;
     const hint = verdict ? verdict.ok ? verdict.label : verdict.reason : null;
     const ok = !!verdict?.ok;
-    if (dropTarget?.el === found?.el && dropTarget?.hint === hint && dropTarget?.ok === ok) return ok;
+    if (dropTarget?.el === found?.el && dropTarget?.mark === found?.mark && dropTarget?.hint === hint && dropTarget?.ok === ok) return ok;
     clearDrop();
     if (!found || !verdict || (!ok && !hint)) return ok;
     dropTarget = {...found, ok, hint};
-    found.el.classList.add(ok ? "drop-ok" : "drop-no");
+    found.el.classList.add(ok ? found.mark ?? "drop-ok" : "drop-no");
     if (hint) {
       const label = dropLabel();
       label.innerHTML = `${ok ? icons.arrow : icons.ban}<span>${e(hint)}</span>`;
@@ -1171,7 +1187,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     const label = root.querySelector<HTMLElement>(".drop-label");
     if (label) label.hidden = true;
     if (!dropTarget) return;
-    dropTarget.el.classList.remove("drop-ok", "drop-no");
+    dropTarget.el.classList.remove(...DROP_MARKS);
     dropTarget = null;
   }
   function endDrag() {
@@ -1207,7 +1223,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     area.ondragover = event => {
       // Something else dragged over the board, such as a file, is not ours to take.
       if (!dragging) return;
-      const ok = markDrop(placeOf(event.target, s), s);
+      const ok = markDrop(placeOf(event.target, s, event.clientY), s);
       placeLabel(event.clientX, event.clientY);
       if (ok) {
         event.preventDefault();

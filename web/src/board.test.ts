@@ -914,6 +914,63 @@ describe("dragging tasks and subtasks", () => {
     expect(notice()).toBe("“Skim” is now a task in Exercise.");
   });
 
+  it("puts subtasks in another order: before or after the subtask whose edge the pointer is near", async () => {
+    data.tasks[3].subtasks = [{text: "Find the PDF", done: false}, {text: "Skim it", done: false}, {text: "Take notes", done: false}];
+    data.tasks[1].subtasks = [{text: "Fix it", done: false, subtasks: [{text: "Find the cause", done: false}]}];
+    await renderApp(root, client);
+    /** Drag over a row with the pointer `part` of the way down it: whether it takes the drop. */
+    const overAt = (target: HTMLElement, part: number) => {
+      target.getBoundingClientRect = () => ({top: 100, bottom: 130, height: 30, left: 0, right: 300, width: 300, x: 0, y: 100, toJSON: () => ({})});
+      const event = new MouseEvent("dragover", {bubbles: true, cancelable: true, clientY: 100 + 30 * part});
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const marks = (el: Element) => [...el.classList].filter(name => name.startsWith("drop-"));
+
+    // Near the top edge: right before that subtask, shown as a line above it.
+    grab("Read paper", "2");
+    expect(overAt(row("Read paper", "0"), 0.1)).toBe(true);
+    expect(marks(row("Read paper", "0"))).toEqual(["drop-before"]);
+    expect(hint()).toBe("Put it before “Find the PDF”");
+    // In the middle: under it, as before.
+    expect(overAt(row("Read paper", "0"), 0.5)).toBe(true);
+    expect(marks(row("Read paper", "0"))).toEqual(["drop-ok"]);
+    expect(hint()).toBe("Make it a smaller step of “Find the PDF”");
+    overAt(row("Read paper", "0"), 0.1);
+    fire(row("Read paper", "0"), "drop");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", path: [2], into: "Read paper", under: [], at: 0});
+    expect(notice()).toBe("Moved “Take notes” before “Find the PDF”.");
+
+    // Near the bottom edge: right after it. Right before or after itself is where it already is.
+    grab("Read paper", "0");
+    expect(overAt(row("Read paper", "0"), 0.9)).toBe(false);
+    expect(overAt(row("Read paper", "1"), 0.1)).toBe(false);
+    expect(lit()).toEqual([]);
+    expect(overAt(row("Read paper", "1"), 0.9)).toBe(true);
+    expect(marks(row("Read paper", "1"))).toEqual(["drop-after"]);
+    expect(hint()).toBe("Put it after “Skim it”");
+    fire(row("Read paper", "1"), "drop");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", path: [0], into: "Read paper", under: [], at: 2});
+    expect(notice()).toBe("Moved “Find the PDF” after “Skim it”.");
+
+    // Below a subtask with smaller steps, which hang right under it: first among them, in another task too.
+    grab("Read paper", "0");
+    expect(overAt(row("Refactor parser", "0"), 0.9)).toBe(true);
+    expect(marks(row("Refactor parser", "0"))).toEqual(["drop-first"]);
+    expect(hint()).toBe("Make it the first smaller step of “Fix it”");
+    expect(overAt(row("Refactor parser", "0.0"), 0.9)).toBe(true);
+    expect(hint()).toBe("Put it after “Find the cause”");
+    expect(overAt(row("Refactor parser", "0.0"), 0.1)).toBe(true);
+    expect(hint()).toBe("Put it before “Find the cause”");
+    overAt(row("Refactor parser", "0"), 0.9);
+    fire(row("Refactor parser", "0"), "drop");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", path: [0], into: "Refactor parser", under: [0], at: 0});
+    expect(notice()).toBe("“Find the PDF” is now the first smaller step of “Fix it”.");
+  });
+
   it("says why a place can't take what is dragged, and drops nothing there", async () => {
     const nest = (levels: number): Subtask[] => levels ? [{text: `Level ${6 - levels}`, done: false, subtasks: nest(levels - 1)}] : [];
     data.tasks[1].subtasks = nest(5);
