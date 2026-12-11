@@ -391,6 +391,59 @@ fn require_steps(raw: &[Value], depth: usize, count: &mut usize) -> WebResult<Ve
     Ok(steps)
 }
 
+/// The smaller steps a subtask was broken into.
+fn smaller_steps(item: &Value) -> &[Value] {
+    item.get("subtasks").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+/// How many levels a list of subtasks takes up: 0 for none, 1 for a flat checklist.
+fn steps_depth(steps: &[Value]) -> usize {
+    steps.iter().map(|item| 1 + steps_depth(smaller_steps(item))).max().unwrap_or(0)
+}
+
+/// How many subtasks a list holds, at every level.
+fn steps_count(steps: &[Value]) -> usize {
+    steps.iter().map(|item| 1 + steps_count(smaller_steps(item))).sum()
+}
+
+/// The subtask at `path`: its place in the task's list, then in each list of smaller steps below that.
+fn step_at<'a>(steps: &'a [Value], path: &[usize]) -> Option<&'a Value> {
+    let (&first, rest) = path.split_first()?;
+    let item = steps.get(first)?;
+    if rest.is_empty() { Some(item) } else { step_at(smaller_steps(item), rest) }
+}
+
+/// The list of smaller steps under the subtask at `path`, or the task's own list for an empty path, to change.
+fn steps_under<'a>(steps: &'a mut Vec<Value>, path: &[usize]) -> Option<&'a mut Vec<Value>> {
+    let Some((&first, rest)) = path.split_first() else { return Some(steps) };
+    let item = steps.get_mut(first)?.as_object_mut()?;
+    if !item.get("subtasks").is_some_and(Value::is_array) {
+        item.insert("subtasks".into(), json!([]));
+    }
+    let Some(Value::Array(smaller)) = item.get_mut("subtasks") else { return None };
+    steps_under(smaller, rest)
+}
+
+/// The steps again, each broken-down subtask done exactly when its smaller steps all are, without empty lists.
+fn settle_steps(steps: Vec<Value>) -> Vec<Value> {
+    steps_from(Some(&Value::Array(steps)))
+}
+
+/// A payload's subtask path, such as `[0, 2]`; missing or null is the task itself.
+fn require_path(payload: &Dict, key: &str) -> WebResult<Vec<usize>> {
+    let error = || invalid(format!("{key} must be a list of positions, such as [0, 2]."));
+    match payload.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_u64().filter(|_| !item.is_f64()).and_then(|i| usize::try_from(i).ok()).ok_or_else(error)
+            })
+            .collect(),
+        Some(_) => Err(error()),
+    }
+}
+
 // =============================================================================
 // Storage wrappers
 // =============================================================================
@@ -1074,20 +1127,25 @@ pub fn task_subtasks(payload: &Dict) -> WebResult {
         return Err(WebError::new("not_found", format!("task not found: {description}")));
     };
     let task = tasks[index].as_object_mut().expect("matched tasks are objects");
-    if subtasks.is_empty() {
-        task.shift_remove("subtasks");
-    } else {
-        task.insert("subtasks".into(), Value::Array(subtasks.clone()));
-        let progress = subtask_progress(&subtasks);
-        if progress != 0 {
-            task.insert("progress".into(), json!(progress));
-        } else {
-            task.shift_remove("progress");
-        }
-    }
+    put_subtasks(task, subtasks.clone());
     let progress = task_progress_of(task);
     save_tasks_or_error(&tasks)?;
     Ok(json!({"description": description, "subtasks": subtasks, "progress": progress}))
+}
+
+/// Give a task these subtasks, its progress following them. Without any, the last progress stays as its own.
+fn put_subtasks(task: &mut Dict, subtasks: Vec<Value>) {
+    if subtasks.is_empty() {
+        task.shift_remove("subtasks");
+        return;
+    }
+    let progress = subtask_progress(&subtasks);
+    task.insert("subtasks".into(), Value::Array(subtasks));
+    if progress != 0 {
+        task.insert("progress".into(), json!(progress));
+    } else {
+        task.shift_remove("progress");
+    }
 }
 
 /// Complete, cancel, or drop a task. The result carries an `undo` token with
@@ -1213,34 +1271,291 @@ pub fn task_restore(payload: &Dict) -> WebResult {
     // Take back the history entries the removal wrote, so it never counts as
     // completed, cancelled, or dropped.
     let logged = logged_stamps(payload.get("logged"))?;
-    if !logged.is_empty() {
-        let log_entries = load_task_log();
-        let kept: Vec<Value> = log_entries
-            .iter()
-            .filter(|entry| {
-                let Some(entry) = obj(entry) else { return true };
-                let stamp_logged = entry.get("timestamp").and_then(Value::as_str).is_some_and(|s| logged.contains(s));
-                let same_action = entry.get("action").and_then(Value::as_str) == Some(action.as_str());
-                let same_task = entry.get("task").is_some_and(|task| field_is(task, "description", &description));
-                !(stamp_logged && same_action && same_task)
-            })
-            .cloned()
-            .collect();
-        if kept.len() != log_entries.len() {
-            save_task_log(&kept).map_err(|e| {
-                WebError::new(
-                    "storage_error",
-                    format!("failed to save the task log: {}", os_error(&e, &paths::runtime().task_log_path)),
-                )
-            })?;
-        }
-    }
+    unlog(&logged, &[action.as_str()], &[description.as_str()])?;
 
     if let Some(Value::Object(procrastinated)) = payload.get("procrastinated") {
         restore_procrastinated(&description, procrastinated.get("since").and_then(Value::as_str))?;
     }
     crate::web::plugins::unlog_completed_task(payload.get("pluginEntry"))?;
     Ok(json!({"description": description, "restored": count}))
+}
+
+/// Take back history entries a change wrote: those stamped with one of `stamps`, for one of `actions`, about a
+/// task described as one of `descriptions`.
+fn unlog(stamps: &HashSet<String>, actions: &[&str], descriptions: &[&str]) -> WebResult<()> {
+    if stamps.is_empty() {
+        return Ok(());
+    }
+    let log_entries = load_task_log();
+    let kept: Vec<Value> = log_entries
+        .iter()
+        .filter(|entry| {
+            let Some(entry) = obj(entry) else { return true };
+            let stamp_logged = entry.get("timestamp").and_then(Value::as_str).is_some_and(|s| stamps.contains(s));
+            let same_action = entry.get("action").and_then(Value::as_str).is_some_and(|a| actions.contains(&a));
+            let same_task = entry
+                .get("task")
+                .is_some_and(|task| descriptions.iter().any(|description| field_is(task, "description", description)));
+            !(stamp_logged && same_action && same_task)
+        })
+        .cloned()
+        .collect();
+    if kept.len() != log_entries.len() {
+        save_task_log(&kept).map_err(|e| {
+            WebError::new(
+                "storage_error",
+                format!("failed to save the task log: {}", os_error(&e, &paths::runtime().task_log_path)),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+// =============================================================================
+// Moving tasks and subtasks
+// =============================================================================
+
+fn task_position(tasks: &[Value], description: &str) -> Option<usize> {
+    tasks.iter().position(|task| field_is(task, "description", description))
+}
+
+/// The type a task is filed under: its own, or the default type for a task without one.
+fn type_of(task: &Dict, task_types: &Dict) -> String {
+    task.get("type").map(py::py_str).unwrap_or_else(|| default_task_type(task_types))
+}
+
+/// Move a task, or one of its subtasks, to a type or into another task or subtask.
+///
+/// `description` names the task, and `path`, when given, one of its subtasks (which takes its smaller steps
+/// along). It goes either to `type`, where it is a task of that type, or `into` a task, where it becomes the last
+/// of that task's subtasks or, with `under`, the last smaller step of the subtask at that path.
+///
+/// A task that moves to a type keeps everything else, and the move is logged as an update. A subtask that moves to
+/// a type becomes a task of its own, as important as the one it left, its smaller steps its subtasks; it is logged
+/// as added. A task that moves into another becomes a subtask there, its subtasks its smaller steps, done if it was
+/// finished; it leaves the list (and the deferred ones) without a history entry. The result carries an `undo`
+/// token for `task_move_undo`.
+pub fn task_move(payload: &Dict) -> WebResult {
+    let description = require_text(payload, "description")?;
+    let path = require_path(payload, "path")?;
+    let mut under = require_path(payload, "under")?;
+    let present = |key: &str| payload.get(key).is_some_and(|value| !value.is_null());
+    let to_type = if present("type") { Some(require_text(payload, "type")?) } else { None };
+    let into = if present("into") { Some(require_text(payload, "into")?) } else { None };
+    if to_type.is_some() == into.is_some() {
+        return Err(invalid("move to either a type or a task."));
+    }
+
+    let mut tasks = load_tasks();
+    let Some(from) = task_position(&tasks, &description) else {
+        return Err(WebError::new("not_found", format!("task not found: {description}")));
+    };
+    let source = obj(&tasks[from]).cloned().unwrap_or_default();
+    let mut steps = subtasks_of(&source);
+    // What moves, as a subtask: the task itself, with its subtasks as smaller steps, or one of its subtasks.
+    let moving = if path.is_empty() {
+        step(&description, task_progress_of(&source) == 100, steps.clone())
+    } else {
+        let Some(found) = step_at(&steps, &path) else {
+            return Err(WebError::new("not_found", format!("subtask not found in {description}.")));
+        };
+        found.clone()
+    };
+    let text = moving["text"].as_str().unwrap_or_default().to_string();
+    // The tasks as they were, where they were, and the ones the move leaves changed or adds, by description.
+    let mut before = vec![json!({"index": from, "task": tasks[from]})];
+    let mut changed = vec![description.clone()];
+    let mut log: Vec<(&str, Value, Option<Value>)> = Vec::new();
+    let mut leaves = false;
+
+    if let Some(task_type) = to_type {
+        let task_types = load_task_types();
+        if !task_types.contains_key(&task_type) {
+            return Err(invalid(format!("unknown task type: {task_type}")));
+        }
+        if path.is_empty() {
+            if type_of(&source, &task_types) == task_type {
+                return Err(invalid(format!("“{description}” is already in that type.")));
+            }
+            let mut moved = source.clone();
+            moved.insert("type".into(), json!(task_type));
+            let moved = Value::Object(moved);
+            log.push(("updated", moved.clone(), Some(json!({"old_task": tasks[from]}))));
+            tasks[from] = moved;
+        } else {
+            if task_position(&tasks, &text).is_some() {
+                return Err(WebError::new("duplicate", format!("“{text}” is already on your list.")));
+            }
+            let (&last, parent) = path.split_last().expect("a subtask has a path");
+            steps_under(&mut steps, parent).expect("the subtask was found").remove(last);
+            let mut left = source.clone();
+            put_subtasks(&mut left, settle_steps(steps));
+            tasks[from] = Value::Object(left);
+            let mut task = Dict::new();
+            task.insert("description".into(), json!(text));
+            task.insert(
+                "priority".into(),
+                json!(source.get("priority").and_then(py::py_int).unwrap_or(5).clamp(1, 10)),
+            );
+            task.insert("type".into(), json!(task_type));
+            let smaller = smaller_steps(&moving).to_vec();
+            if !smaller.is_empty() {
+                put_subtasks(&mut task, smaller);
+            } else if moving["done"] == Value::Bool(true) {
+                task.insert("progress".into(), json!(100));
+            }
+            let task = Value::Object(task);
+            log.push(("added", task.clone(), None));
+            tasks.push(task);
+            changed.push(text.clone());
+        }
+    } else {
+        let target = into.expect("checked above");
+        let Some(to) = task_position(&tasks, &target) else {
+            return Err(WebError::new("not_found", format!("task not found: {target}")));
+        };
+        if to == from {
+            if path.is_empty() {
+                return Err(invalid("a task can't go inside itself."));
+            }
+            if under.starts_with(&path) {
+                return Err(invalid("a subtask can't go inside itself."));
+            }
+            let level = path.len() - 1;
+            if under == path[..level] {
+                return Err(invalid(format!("“{text}” is already there.")));
+            }
+            // Taking the subtask out moves the ones after it in its list up by one.
+            if under.len() > level && under[..level] == path[..level] && under[level] > path[level] {
+                under[level] -= 1;
+            }
+        }
+        if let Some((&last, parent)) = path.split_last() {
+            steps_under(&mut steps, parent).expect("the subtask was found").remove(last);
+        }
+        let target_task = obj(&tasks[to]).cloned().unwrap_or_default();
+        let mut into_steps = if to == from { steps.clone() } else { subtasks_of(&target_task) };
+        if !under.is_empty() && step_at(&into_steps, &under).is_none() {
+            return Err(WebError::new("not_found", format!("subtask not found in {target}.")));
+        }
+        if under.len() + 1 + steps_depth(smaller_steps(&moving)) > SUBTASK_DEPTH_LIMIT {
+            return Err(invalid(format!("subtasks can nest at most {SUBTASK_DEPTH_LIMIT} levels deep.")));
+        }
+        if to != from && steps_count(&into_steps) + 1 + steps_count(smaller_steps(&moving)) > SUBTASK_LIMIT {
+            return Err(invalid(format!("a task can have at most {SUBTASK_LIMIT} subtasks.")));
+        }
+        if text.chars().count() > SUBTASK_TEXT_LIMIT {
+            return Err(invalid(format!("subtasks can be at most {SUBTASK_TEXT_LIMIT} characters.")));
+        }
+        steps_under(&mut into_steps, &under).expect("the place was found").push(moving);
+        let mut into_task = target_task;
+        put_subtasks(&mut into_task, settle_steps(into_steps));
+        if to == from {
+            tasks[from] = Value::Object(into_task);
+        } else {
+            before.push(json!({"index": to, "task": tasks[to]}));
+            tasks[to] = Value::Object(into_task);
+            changed.retain(|name| *name != description);
+            changed.push(target);
+            if path.is_empty() {
+                tasks.remove(from);
+                leaves = true;
+            } else {
+                let mut left = source.clone();
+                put_subtasks(&mut left, settle_steps(steps));
+                tasks[from] = Value::Object(left);
+                changed.push(description.clone());
+            }
+        }
+    }
+
+    save_tasks_or_error(&tasks)?;
+    let mut logged = Vec::new();
+    for (action, task, metadata) in &log {
+        if let Some(Value::String(stamp)) = log_task_or_error(action, task, metadata.as_ref())?.get("timestamp") {
+            logged.push(stamp.clone());
+        }
+    }
+    // A task that became a subtask is no longer deferred; Undo defers it again from the same day.
+    let mut procrastinated = Value::Null;
+    if leaves {
+        let records = load_procrastinate_records();
+        if let Some(record) = records.get(&description) {
+            procrastinated = json!({"since": record.get("since")});
+            let keep = records.keys().filter(|key| **key != description);
+            save_procrastinate_list(keep, None)
+                .map_err(|e| WebError::internal(os_error(&e, &paths::runtime().procrastinate_path)))?;
+        }
+    }
+    // Undo checks that the tasks the move changed are still exactly as it left them, read back as Undo reads them.
+    let saved = load_tasks();
+    let after: Vec<Value> = changed
+        .iter()
+        .map(|name| {
+            let task = saved.iter().find(|task| field_is(task, "description", name));
+            json!({"description": name, "task": task.map(Value::to_string)})
+        })
+        .collect();
+    Ok(json!({
+        "description": description,
+        "moved": text,
+        "undo": {"description": description, "before": before, "after": after, "logged": logged, "procrastinated": procrastinated},
+    }))
+}
+
+/// Undo `task_move` with the `undo` token it returned: the tasks it changed go back as they were, where they were,
+/// and a task it added is taken away, as long as none of them has changed since.
+pub fn task_move_undo(payload: &Dict) -> WebResult {
+    let list = |key: &str| match payload.get(key) {
+        Some(Value::Array(items)) if !items.is_empty() => Ok(items.as_slice()),
+        _ => Err(invalid(format!("{key} is required."))),
+    };
+    let mut restored: Vec<(usize, Value)> = Vec::new();
+    for item in list("before")? {
+        let index = item.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+        let task = item.get("task").filter(|task| task.get("description").is_some_and(Value::is_string));
+        let (Some(index), Some(task)) = (index, task) else {
+            return Err(invalid("every task to put back needs its place and description."));
+        };
+        restored.push((index, task.clone()));
+    }
+    let mut tasks = load_tasks();
+    let mut moved = Vec::new();
+    for item in list("after")? {
+        let Some(name) = item.get("description").and_then(Value::as_str) else {
+            return Err(invalid("every moved task needs its description."));
+        };
+        let now = tasks.iter().find(|task| field_is(task, "description", name)).map(Value::to_string);
+        if now.as_deref() != item.get("task").and_then(Value::as_str) {
+            return Err(WebError::new("changed", format!("“{name}” changed after the move, so it can’t be undone.")));
+        }
+        moved.push(name);
+    }
+    tasks.retain(|task| !moved.iter().any(|name| field_is(task, "description", name)));
+    for (_, task) in &restored {
+        let name = task["description"].as_str().unwrap_or_default();
+        if task_position(&tasks, name).is_some() {
+            return Err(WebError::new("duplicate", format!("“{name}” is already on your list.")));
+        }
+    }
+    // The places were taken before the move, so putting the tasks back in order puts each where it was.
+    restored.sort_by_key(|(index, _)| *index);
+    let names: Vec<String> =
+        restored.iter().map(|(_, task)| task["description"].as_str().unwrap_or_default().to_string()).collect();
+    for (index, task) in restored {
+        let at = index.min(tasks.len());
+        tasks.insert(at, task);
+    }
+    save_tasks_or_error(&tasks)?;
+    let mut described: Vec<&str> = moved.clone();
+    described.extend(names.iter().map(String::as_str));
+    unlog(&logged_stamps(payload.get("logged"))?, &["updated", "added"], &described)?;
+    if let (Some(Value::Object(procrastinated)), Some(description)) =
+        (payload.get("procrastinated"), payload.get("description").and_then(Value::as_str))
+    {
+        restore_procrastinated(description, procrastinated.get("since").and_then(Value::as_str))?;
+    }
+    Ok(json!({"restored": names}))
 }
 
 // =============================================================================

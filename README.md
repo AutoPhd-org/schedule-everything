@@ -185,9 +185,10 @@ run `rmd mode j|p`.
   heaviest in the middle. Groups keep their places while you work. Add a task
   inside its group, give it a finish-by time, and track it with a progress
   slider or a checklist of subtasks, which break down into smaller steps as
-  many as five levels deep. **Fold** turns each group into a summary
-  of its importance, progress, and size. Task types are added, renamed, and
-  deleted right on the board.
+  many as five levels deep. Drag a task or subtask by its grip into another
+  group, or onto a task or subtask to file it under that one. **Fold** turns
+  each group into a summary of its importance, progress, and size. Task types
+  are added, renamed, and deleted right on the board.
 - **Suggestions from your agent.** Tasks an agent suggests with
   `rmd suggest add` wait in their type's group, dashed and labeled with who
   suggested them and why, with any steps that become subtasks once added.

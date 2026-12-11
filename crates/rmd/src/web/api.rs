@@ -25,7 +25,7 @@ fn sync_clear(_payload: &Dict) -> WebResult {
 
 /// Every command the browser can send (except `server_shutdown`, which only
 /// the HTTP server handles).
-pub const COMMANDS: [(&str, Handler); 45] = [
+pub const COMMANDS: [(&str, Handler); 47] = [
     ("config_read", workspace::config_read),
     ("config_save", workspace::config_save),
     ("workspace_info", workspace::workspace_info),
@@ -42,6 +42,8 @@ pub const COMMANDS: [(&str, Handler); 45] = [
     ("task_subtasks", services::task_subtasks),
     ("task_delete", services::task_delete),
     ("task_restore", services::task_restore),
+    ("task_move", services::task_move),
+    ("task_move_undo", services::task_move_undo),
     ("task_history", services::task_history),
     ("task_type_save", services::task_type_save),
     ("task_type_delete", services::task_type_delete),
