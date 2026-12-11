@@ -1328,7 +1328,9 @@ fn type_of(task: &Dict, task_types: &Dict) -> String {
 ///
 /// `description` names the task, and `path`, when given, one of its subtasks (which takes its smaller steps
 /// along). It goes either to `type`, where it is a task of that type, or `into` a task, where it becomes the last
-/// of that task's subtasks or, with `under`, the last smaller step of the subtask at that path.
+/// of that task's subtasks or, with `under`, the last smaller step of the subtask at that path; with `at`, it goes
+/// in at that place in the list instead, the subtasks from there on moving down one. A subtask can so move to
+/// another place in its own list.
 ///
 /// A task that moves to a type keeps everything else, and the move is logged as an update. A subtask that moves to
 /// a type becomes a task of its own, as important as the one it left, its smaller steps its subtasks; it is logged
@@ -1345,6 +1347,16 @@ pub fn task_move(payload: &Dict) -> WebResult {
     if to_type.is_some() == into.is_some() {
         return Err(invalid("move to either a type or a task."));
     }
+    let mut at = match payload.get("at") {
+        None | Some(Value::Null) => None,
+        Some(_) if into.is_none() => return Err(invalid("a place in a list (at) needs a task to move into.")),
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or_else(|| invalid("at must be a place in the list, such as 0."))?,
+        ),
+    };
 
     let mut tasks = load_tasks();
     let Some(from) = task_position(&tasks, &description) else {
@@ -1423,7 +1435,14 @@ pub fn task_move(payload: &Dict) -> WebResult {
             }
             let level = path.len() - 1;
             if under == path[..level] {
-                return Err(invalid(format!("“{text}” is already there.")));
+                // In its own list, it can only move to another place in it; taking it out first moves the places
+                // after it up by one.
+                match at {
+                    Some(place) if place != path[level] && place != path[level] + 1 => {
+                        at = Some(if place > path[level] { place - 1 } else { place });
+                    }
+                    _ => return Err(invalid(format!("“{text}” is already there."))),
+                }
             }
             // Taking the subtask out moves the ones after it in its list up by one.
             if under.len() > level && under[..level] == path[..level] && under[level] > path[level] {
@@ -1447,7 +1466,9 @@ pub fn task_move(payload: &Dict) -> WebResult {
         if text.chars().count() > SUBTASK_TEXT_LIMIT {
             return Err(invalid(format!("subtasks can be at most {SUBTASK_TEXT_LIMIT} characters.")));
         }
-        steps_under(&mut into_steps, &under).expect("the place was found").push(moving);
+        let list = steps_under(&mut into_steps, &under).expect("the place was found");
+        let place = at.map_or(list.len(), |place| place.min(list.len()));
+        list.insert(place, moving);
         let mut into_task = target_task;
         put_subtasks(&mut into_task, settle_steps(into_steps));
         if to == from {
