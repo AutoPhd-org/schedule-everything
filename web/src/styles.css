@@ -644,6 +644,36 @@ hr { border: 0; height: 10px; margin: 22px 0; background: radial-gradient(circle
 .subtask-actions { display: flex; align-items: center; flex-shrink: 0; margin-right: 3px; opacity: .5; transition: opacity .2s; }
 .subtask-row:hover .subtask-actions, .subtask-actions:focus-within { opacity: 1; }
 @media (hover: none) { .subtask-actions { opacity: .8; } }
+/* Tasks and subtasks are dragged by a grip: on a card it sits at the end of the title, faint until the card is under
+   the pointer; on a subtask it leads the row's buttons. */
+.drag-grip { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 24px; margin: -2px -6px 0 auto; border-radius: 8px; color: var(--muted); cursor: grab; opacity: .3; transition: opacity .2s, background .2s, color .2s; }
+.drag-grip svg { width: 14px; height: 14px; }
+.task-card:hover > .task-main .drag-grip, .drag-grip:hover { opacity: 1; }
+.drag-grip:hover { background: color-mix(in oklab, var(--c) 14%, var(--surface-solid)); color: var(--text); }
+.drag-grip:active { cursor: grabbing; }
+.subtask-actions .drag-grip { width: 20px; height: 26px; margin: 0; opacity: 1; }
+.subtask-actions .drag-grip svg { width: 13px; height: 13px; }
+@media (hover: none) { .drag-grip { opacity: .7; } }
+/* While one is dragged it stays dimmed in its place, and the place under the pointer lights up in its type's color,
+   saying what a drop does there; a place that can't take it says why, in gray. */
+/* A filter, since the cards' entrance animation holds their opacity. */
+.task-card.is-dragged, .subtask.is-dragged > .subtask-row { filter: opacity(.4) saturate(.6); }
+.board-area.is-dragging .task-card { transform: none; }
+.drop-ok, .drop-no { outline: 2px dashed color-mix(in oklab, var(--c) 75%, var(--text)); outline-offset: 3px; }
+.drop-no { outline-color: var(--line-strong); }
+.task-group.drop-ok, .shelf-item.drop-ok { background: color-mix(in oklab, var(--c) 20%, var(--surface)); }
+.task-card.drop-ok, .subtask-row.drop-ok { background: color-mix(in oklab, var(--c) 13%, var(--surface-solid)); }
+.subtask-row.drop-ok, .subtask-row.drop-no { outline-offset: 0; }
+/* The label beside the pointer while dragging: what a drop does, in the color of the place under the pointer, or,
+   in gray, why it can't go there. */
+.drop-label { position: fixed; z-index: 60; display: flex; align-items: center; gap: 6px; max-width: 300px; padding: 4px 12px 4px 9px; border-radius: 99px; background: color-mix(in oklab, var(--c, var(--accent)) 82%, black); color: #fff; font: 700 12px/1.5 var(--display); white-space: nowrap; pointer-events: none; box-shadow: 0 10px 24px -12px var(--c, var(--accent)); translate: 16px calc(-100% - 10px); animation: drop-hint .25s var(--spring) both; }
+.drop-label[hidden] { display: none; }
+.drop-label.is-left { translate: calc(-100% - 16px) calc(-100% - 10px); }
+.drop-label.is-blocked { background: var(--surface-solid); color: var(--muted); border: 1px solid var(--line-strong); box-shadow: var(--shadow); }
+.drop-label svg { width: 13px; height: 13px; flex-shrink: 0; }
+.drop-label span { overflow: hidden; text-overflow: ellipsis; }
+@keyframes drop-hint { from { opacity: 0; scale: .85; } }
+@media (prefers-reduced-motion: reduce) { .drop-label { animation: none; } }
 .subtask-split, .subtask-edit-button, .subtask-remove { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); transition: background .2s, color .2s, transform .35s var(--spring); }
 .subtask-split svg, .subtask-edit-button svg, .subtask-remove svg { width: 13px; height: 13px; }
 .subtask-split:hover, .subtask-edit-button:hover { background: color-mix(in oklab, var(--c) 14%, var(--surface-solid)); color: var(--text); transform: rotate(-10deg); }

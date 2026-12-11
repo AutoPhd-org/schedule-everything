@@ -508,6 +508,216 @@ fn subtasks_break_down_into_smaller_steps() {
     assert_eq!(added["subtasks"][0]["subtasks"][1], json!({"text": "Hotel", "done": false}));
 }
 
+fn move_item(request: Value) -> WebResult {
+    task_move(&payload(request))
+}
+
+fn undo_move(result: &Value) -> WebResult {
+    task_move_undo(result["undo"].as_object().unwrap())
+}
+
+#[test]
+fn tasks_move_to_another_type() {
+    let env = task_env(
+        json!([
+            {"description": "Book flights", "priority": 8, "type": "4", "due": "2026-11-06T18:00", "subtasks": [{"text": "Compare fares", "done": true}], "progress": 100},
+            {"description": "Read notes", "priority": 3},
+        ]),
+        json!([]),
+    );
+    let tasks = || read_json(&env, "tasks/tasks.json");
+    let original = tasks();
+
+    // The task keeps everything but its type, and the move is logged as an update.
+    let result = move_item(json!({"description": "Book flights", "type": "1"})).unwrap();
+    assert_eq!(result["moved"], json!("Book flights"));
+    let moved = &tasks()[0];
+    assert_eq!(moved["type"], json!("1"));
+    assert_eq!(moved["due"], json!("2026-11-06T18:00"));
+    assert_eq!(moved["subtasks"], original[0]["subtasks"]);
+    let log = read_json(&env, "tasks/tasks.log");
+    assert_eq!(log[0]["action"], json!("updated"));
+    assert_eq!(log[0]["metadata"]["old_task"]["type"], json!("4"));
+
+    // A task without a type is in the default one.
+    let error = move_item(json!({"description": "Read notes", "type": "1"})).unwrap_err();
+    assert_eq!(error.message, "“Read notes” is already in that type.");
+    assert_eq!(code(move_item(json!({"description": "Read notes", "type": "9"}))), "invalid_input");
+    assert_eq!(code(move_item(json!({"description": "Missing", "type": "2"}))), "not_found");
+    assert_eq!(code(move_item(json!({"description": "Read notes"}))), "invalid_input");
+    assert_eq!(
+        code(move_item(json!({"description": "Read notes", "type": "2", "into": "Book flights"}))),
+        "invalid_input"
+    );
+
+    // Undo puts it back and takes the history entry back too.
+    undo_move(&result).unwrap();
+    assert_eq!(tasks(), original);
+    assert_eq!(read_json(&env, "tasks/tasks.log"), json!([]));
+}
+
+#[test]
+fn subtasks_become_tasks_of_a_type() {
+    let env = task_env(
+        json!([
+            {"description": "Write thesis", "priority": 8, "type": "1", "progress": 50, "subtasks": [
+                {"text": "Introduction", "done": true},
+                {"text": "Methods", "done": false, "subtasks": [{"text": "Data", "done": true}, {"text": "Plots", "done": false}]},
+            ]},
+            {"description": "Read notes", "priority": 3, "type": "2"},
+        ]),
+        json!([]),
+    );
+    let tasks = || read_json(&env, "tasks/tasks.json");
+    let original = tasks();
+
+    // A subtask with smaller steps becomes a task with them as its subtasks, as important as the one it left.
+    let result = move_item(json!({"description": "Write thesis", "path": [1], "type": "3"})).unwrap();
+    assert_eq!(result["moved"], json!("Methods"));
+    assert_eq!(descriptions(&tasks()), ["Write thesis", "Read notes", "Methods"]);
+    assert_eq!(tasks()[0]["subtasks"], json!([{"text": "Introduction", "done": true}]));
+    assert_eq!(tasks()[0]["progress"], json!(100));
+    assert_eq!(
+        tasks()[2],
+        json!({"description": "Methods", "priority": 8, "type": "3", "subtasks": [
+            {"text": "Data", "done": true}, {"text": "Plots", "done": false}
+        ], "progress": 50})
+    );
+    let log = read_json(&env, "tasks/tasks.log");
+    assert_eq!((log[0]["action"].as_str(), log[0]["task"]["description"].as_str()), (Some("added"), Some("Methods")));
+
+    // Its name has to be free.
+    let error = move_item(json!({"description": "Methods", "path": [0], "type": "1"})).unwrap();
+    assert_eq!(tasks()[3], json!({"description": "Data", "priority": 8, "type": "1", "progress": 100}));
+    undo_move(&error).unwrap();
+    task_add(&payload(json!({"description": "Data", "priority": 2}))).unwrap();
+    assert_eq!(code(move_item(json!({"description": "Methods", "path": [0], "type": "1"}))), "duplicate");
+    task_delete(&payload(json!({"description": "Data", "action": "cancelled"}))).unwrap();
+    assert_eq!(code(move_item(json!({"description": "Methods", "path": [5], "type": "1"}))), "not_found");
+    assert_eq!(code(move_item(json!({"description": "Methods", "path": "0", "type": "1"}))), "invalid_input");
+
+    // Undo takes the new task away, puts the subtask back, and forgets that it was added.
+    undo_move(&result).unwrap();
+    assert_eq!(tasks(), original);
+    let log = read_json(&env, "tasks/tasks.log");
+    assert!(log.as_array().unwrap().iter().all(|entry| entry["task"]["description"] != json!("Methods")));
+}
+
+#[test]
+fn tasks_and_subtasks_move_into_other_tasks() {
+    let env = task_env(
+        json!([
+            {"description": "Plan trip", "priority": 5, "type": "4", "subtasks": [{"text": "Pick dates", "done": true}], "progress": 100},
+            {"description": "Book flights", "priority": 8, "type": "4", "due": "2026-11-06T18:00", "subtasks": [
+                {"text": "Compare fares", "done": true}, {"text": "Pay", "done": false},
+            ], "progress": 50},
+            {"description": "Pack", "priority": 2, "type": "4", "progress": 100},
+        ]),
+        json!([{"description": "Book flights", "since": "2026-11-01"}]),
+    );
+    let tasks = || read_json(&env, "tasks/tasks.json");
+    let original = tasks();
+
+    // A task goes under another with its subtasks as smaller steps; it leaves the list and stops being deferred.
+    let result = move_item(json!({"description": "Book flights", "into": "Plan trip", "under": [0]})).unwrap();
+    assert_eq!(descriptions(&tasks()), ["Plan trip", "Pack"]);
+    assert_eq!(
+        tasks()[0]["subtasks"],
+        json!([{"text": "Pick dates", "done": false, "subtasks": [
+            {"text": "Book flights", "done": false, "subtasks": [{"text": "Compare fares", "done": true}, {"text": "Pay", "done": false}]},
+        ]}])
+    );
+    assert_eq!(tasks()[0]["progress"], json!(50));
+    assert_eq!(read_json(&env, "tasks/procrastinate.json"), json!([]));
+    assert!(!env.root().join("tasks/tasks.log").exists());
+
+    // Undo brings the task back where it was, deferred since the same day.
+    undo_move(&result).unwrap();
+    assert_eq!(tasks(), original);
+    assert_eq!(read_json(&env, "tasks/procrastinate.json")[0]["since"], json!("2026-11-01"));
+
+    // A finished task is a done subtask.
+    let packed = move_item(json!({"description": "Pack", "into": "Book flights"})).unwrap();
+    assert_eq!(tasks()[1]["subtasks"][2], json!({"text": "Pack", "done": true}));
+    undo_move(&packed).unwrap();
+
+    // A subtask moves from one task into another, as the last subtask there.
+    let result = move_item(json!({"description": "Book flights", "path": [1], "into": "Plan trip"})).unwrap();
+    assert_eq!(tasks()[0]["subtasks"], json!([{"text": "Pick dates", "done": true}, {"text": "Pay", "done": false}]));
+    assert_eq!(tasks()[0]["progress"], json!(50));
+    assert_eq!(tasks()[1]["subtasks"], json!([{"text": "Compare fares", "done": true}]));
+    assert_eq!(tasks()[1]["progress"], json!(100));
+
+    // Undo refuses once a task it would put back has changed.
+    task_subtasks(&payload(json!({"description": "Plan trip", "subtasks": [{"text": "Pick dates", "done": true}]})))
+        .unwrap();
+    let error = undo_move(&result).unwrap_err();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("changed", "“Plan trip” changed after the move, so it can’t be undone.")
+    );
+
+    assert_eq!(code(move_item(json!({"description": "Plan trip", "into": "Plan trip"}))), "invalid_input");
+    assert_eq!(code(move_item(json!({"description": "Plan trip", "into": "Missing"}))), "not_found");
+    assert_eq!(code(move_item(json!({"description": "Plan trip", "into": "Pack", "under": [3]}))), "not_found");
+    let long = "x".repeat(201);
+    task_add(&payload(json!({"description": long, "priority": 2}))).unwrap();
+    let error = move_item(json!({"description": long, "into": "Pack"})).unwrap_err();
+    assert_eq!(error.message, "subtasks can be at most 200 characters.");
+}
+
+#[test]
+fn subtasks_move_within_their_task() {
+    let env = task_env(
+        json!([{"description": "Write thesis", "priority": 8, "type": "1", "subtasks": [
+            {"text": "Introduction", "done": true},
+            {"text": "Methods", "done": false, "subtasks": [{"text": "Data", "done": false}]},
+            {"text": "Results", "done": false},
+        ]}]),
+        json!([]),
+    );
+    let steps = || read_json(&env, "tasks/tasks.json")[0]["subtasks"].clone();
+    let original = steps();
+    let move_step = |path: Value, under: Value| {
+        move_item(json!({"description": "Write thesis", "path": path, "into": "Write thesis", "under": under}))
+    };
+
+    // Under a later subtask: taking it out first moves that one up, so it lands where it was dropped.
+    let result = move_step(json!([0]), json!([2])).unwrap();
+    assert_eq!(
+        steps(),
+        json!([
+            {"text": "Methods", "done": false, "subtasks": [{"text": "Data", "done": false}]},
+            {"text": "Results", "done": true, "subtasks": [{"text": "Introduction", "done": true}]},
+        ])
+    );
+    undo_move(&result).unwrap();
+    assert_eq!(steps(), original);
+
+    // Out of a subtask to the task's own list; the subtask it left, now without smaller steps, keeps its check.
+    move_step(json!([1, 0]), json!([])).unwrap();
+    assert_eq!(steps()[1], json!({"text": "Methods", "done": false}));
+    assert_eq!(steps()[3], json!({"text": "Data", "done": false}));
+
+    // Not into itself, nor where it already is.
+    assert_eq!(move_step(json!([1]), json!([1])).unwrap_err().message, "a subtask can't go inside itself.");
+    assert_eq!(move_step(json!([1]), json!([])).unwrap_err().message, "“Methods” is already there.");
+
+    // Not deeper than five levels.
+    let nest = |levels: usize| {
+        (0..levels)
+            .fold(json!([]), |inner, level| json!([{"text": format!("Level {}", levels - level), "subtasks": inner}]))
+    };
+    let mut deep = nest(4);
+    deep.as_array_mut().unwrap().push(json!({"text": "Two", "subtasks": [{"text": "Levels"}]}));
+    task_subtasks(&payload(json!({"description": "Write thesis", "subtasks": deep}))).unwrap();
+    let error = move_step(json!([1]), json!([0, 0, 0, 0])).unwrap_err();
+    assert_eq!(error.message, "subtasks can nest at most 5 levels deep.");
+    assert!(move_step(json!([1]), json!([0, 0, 0])).is_ok());
+    move_step(json!([0, 0, 0, 1]), json!([])).unwrap();
+    assert!(move_step(json!([1, 0]), json!([0, 0, 0, 0])).is_ok());
+}
+
 #[test]
 fn timed_tasks_completed_this_week_still_count_toward_the_week() {
     let mut env = task_env(json!([{"description": "Open again", "priority": 5}]), json!([]));

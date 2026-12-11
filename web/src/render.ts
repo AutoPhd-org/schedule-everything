@@ -10,6 +10,7 @@ import { ring } from "./charts";
 import { dayPanel, dayProgress } from "./daily";
 import { bindGlossary, glossaryPage, showInGlossary, updateGlossaryValues, type GlossaryContext } from "./glossary";
 import { bindTilt, burst, centerOf, farewell, loadTag, reducedMotion, themeWave, type Farewell, type Point } from "./effects";
+import { dropVerdict, moveNotice, movePayload, type DragItem, type DropPlace } from "./moves";
 import { bindPeek, hidePeek } from "./peek";
 import { bindCategoryPanel, bindPluginControls, bindPluginPage, bindPluginTimers, bindTaskExtras, categoryBar, categoryPanel, describeSuggestion, groupIcon, pluginById, pluginNav, pluginOfType, pluginPage, pluginPageId, pluginsCard, pluginTimers, subtasksFor, taskExtra, tickPluginClocks, type PluginHost } from "./plugins";
 import { loadPrefs, savePrefs, type BoardLayout, type PrefKey, type Prefs } from "./prefs";
@@ -1085,6 +1086,7 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     bindProgress(scope, s);
     bindImportance(scope, s);
     bindSubtasks(scope, s);
+    bindDrag(scope, s);
     scope.querySelectorAll<HTMLButtonElement>("[data-group-toggle]").forEach(btn => btn.onclick = () => {
       const id = btn.dataset.groupToggle!;
       if (!state.board.flipped.delete(id)) state.board.flipped.add(id);
@@ -1104,6 +1106,146 @@ export async function renderApp(root: HTMLElement, client: BridgeClient): Promis
     bindTypes(scope, s);
     bindSuggestions(scope, s);
     bindTaskExtras(scope, host);
+  }
+
+  // ----- Task board: dragging tasks and subtasks -------------------------------
+
+  /** The task or subtask being dragged by its grip, and the place under the pointer that is lit up, if any. */
+  let dragging: DragItem | null = null;
+  let dropTarget: {el: HTMLElement; place: DropPlace; ok: boolean; hint: string | null} | null = null;
+  /** The place on the board an element is part of: a subtask's row, else a task's card, else a type's group or
+   *  its pill on the shelf. */
+  function placeOf(target: EventTarget | null, s: Snapshot): {el: HTMLElement; place: DropPlace} | null {
+    if (!(target instanceof Element)) return null;
+    const row = target.closest<HTMLElement>(".subtask-row");
+    const box = row?.querySelector<HTMLInputElement>("input[data-subtask]");
+    const under = parsePath(box?.dataset.step);
+    if (row && box && under && s.tasks[Number(box.dataset.subtask)]) return {el: row, place: {task: s.tasks[Number(box.dataset.subtask)].description, under}};
+    const card = target.closest<HTMLElement>(".task-card[data-card]");
+    if (card && s.tasks[Number(card.dataset.card)]) return {el: card, place: {task: s.tasks[Number(card.dataset.card)].description, under: []}};
+    const group = target.closest<HTMLElement>(".task-group[data-group], .shelf-item[data-group]");
+    return group ? {el: group, place: {type: group.dataset.group!}} : null;
+  }
+  /** Light up the place under the pointer, and have the label beside the pointer say what a drop does there or
+   *  why it can't go there. */
+  function markDrop(found: {el: HTMLElement; place: DropPlace} | null, s: Snapshot): boolean {
+    const verdict = found && dragging ? dropVerdict(s, dragging, found.place) : null;
+    const hint = verdict ? verdict.ok ? verdict.label : verdict.reason : null;
+    const ok = !!verdict?.ok;
+    if (dropTarget?.el === found?.el && dropTarget?.hint === hint && dropTarget?.ok === ok) return ok;
+    clearDrop();
+    if (!found || !verdict || (!ok && !hint)) return ok;
+    dropTarget = {...found, ok, hint};
+    found.el.classList.add(ok ? "drop-ok" : "drop-no");
+    if (hint) {
+      const label = dropLabel();
+      label.innerHTML = `${ok ? icons.arrow : icons.ban}<span>${e(hint)}</span>`;
+      label.classList.toggle("is-blocked", !ok);
+      // In the color of the place it is about.
+      label.style.setProperty("--c", getComputedStyle(found.el).getPropertyValue("--c"));
+      label.hidden = false;
+    }
+    return ok;
+  }
+  /** The label that follows the pointer while dragging (see markDrop). */
+  function dropLabel(): HTMLElement {
+    let label = root.querySelector<HTMLElement>(".drop-label");
+    if (!label) {
+      label = document.createElement("div");
+      label.className = "drop-label";
+      label.setAttribute("aria-hidden", "true");
+      label.hidden = true;
+      root.append(label);
+    }
+    return label;
+  }
+  /** Keep the label just above and beside the pointer, on whichever side has room. */
+  function placeLabel(x: number, y: number) {
+    const label = root.querySelector<HTMLElement>(".drop-label");
+    if (!label || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    label.style.left = `${x}px`;
+    label.style.top = `${y}px`;
+    label.classList.toggle("is-left", x > window.innerWidth - 320);
+  }
+  function clearDrop() {
+    const label = root.querySelector<HTMLElement>(".drop-label");
+    if (label) label.hidden = true;
+    if (!dropTarget) return;
+    dropTarget.el.classList.remove("drop-ok", "drop-no");
+    dropTarget = null;
+  }
+  function endDrag() {
+    dragging = null;
+    clearDrop();
+    root.querySelector("#board-area")?.classList.remove("is-dragging");
+    root.querySelectorAll(".is-dragged").forEach(el => el.classList.remove("is-dragged"));
+  }
+  /** Drag a task by the grip on its card, or a subtask by the one in its row, and drop it on a group to make it a
+   *  task of that type, or on a task or subtask to make it a subtask there (moves.ts). */
+  function bindDrag(area: HTMLElement, s: Snapshot) {
+    area.querySelectorAll<HTMLElement>("[data-drag-task]").forEach(grip => {
+      grip.ondragstart = event => {
+        const task = s.tasks[Number(grip.dataset.dragTask)];
+        const path = grip.dataset.dragStep === undefined ? [] : parsePath(grip.dataset.dragStep);
+        const item = path?.length ? grip.closest<HTMLElement>(".subtask") : grip.closest<HTMLElement>(".task-card");
+        if (state.busy || !task || !path || !item) { event.preventDefault(); return; }
+        dragging = {task: task.description, path};
+        const data = event.dataTransfer;
+        if (data) {
+          data.effectAllowed = "move";
+          data.setData("text/plain", path.length ? stepAt(task.subtasks, path)?.text ?? "" : task.description);
+          // What follows the pointer is the whole card or row, held where it was picked up.
+          const shown = path.length ? item.querySelector<HTMLElement>(".subtask-row") ?? item : item;
+          const box = shown.getBoundingClientRect();
+          data.setDragImage?.(shown, event.clientX - box.left, event.clientY - box.top);
+        }
+        // Dim what is dragged once the browser has taken its picture.
+        window.setTimeout(() => { if (dragging) { item.classList.add("is-dragged"); area.classList.add("is-dragging"); } }, 0);
+      };
+      grip.ondragend = endDrag;
+    });
+    area.ondragover = event => {
+      // Something else dragged over the board, such as a file, is not ours to take.
+      if (!dragging) return;
+      const ok = markDrop(placeOf(event.target, s), s);
+      placeLabel(event.clientX, event.clientY);
+      if (ok) {
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      }
+    };
+    area.ondragleave = event => {
+      if (dragging && !(event.relatedTarget instanceof Node && area.contains(event.relatedTarget))) clearDrop();
+    };
+    area.ondrop = event => {
+      const item = dragging;
+      const target = dropTarget;
+      endDrag();
+      if (!item || !target?.ok) return;
+      event.preventDefault();
+      moveItem(item, target.place);
+    };
+  }
+  /** Make a move the board was dragged into: the server moves the task or subtask, the board redraws with it in its
+   *  new place, and Undo puts it back. */
+  function moveItem(item: DragItem, place: DropPlace) {
+    void action(async () => {
+      const before = state.snapshot!;
+      await flushTask(item.task);
+      if ("task" in place) await flushTask(place.task);
+      const result = await request<{moved: string; undo: Record<string, unknown>}>("task_move", movePayload(item, place));
+      const notice = moveNotice(before, item, place, result.moved, id => typeName(before, id));
+      // A task that lands in a group, as itself or as a subtask that became one, is greeted there.
+      if ("type" in place) state.board.added = result.moved;
+      await reload({morph: true});
+      offerUndo(notice, async () => {
+        await request("task_move_undo", result.undo);
+        // A task that comes back is greeted where it was; a subtask just reappears in its row.
+        state.board.added = item.path.length ? null : item.task;
+        await reload({morph: true});
+        state.notice = t("“{item}” is back where it was.", {item: result.moved});
+      });
+    });
   }
 
   // ----- Suggestions from a model connected in Settings ------------------------------

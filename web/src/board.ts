@@ -196,7 +196,7 @@ function groupCard(group: TaskGroup, order: number, options: BoardOptions, folde
   const body = deleting ? deletePanel(group, s, deleting.moveTo)
     : !count ? (offers.length ? "" : cleared())
     : folded ? groupSummary(group, s.tasks.length)
-    : `<div class="task-cards">${group.tasks.map((task, position) => taskCard(task, s.tasks.indexOf(task), position, now, task.description === options.added, writing?.task === task.description ? writing : null)).join("")}</div>`;
+    : `<div class="task-cards">${group.tasks.map((task, position) => taskCard(task, s.tasks.indexOf(task), position, now, task.description === options.added, writing?.task === task.description ? writing : null, true)).join("")}</div>`;
   // Suggestions wait below the tasks; a folded group only says how many there are, and opens to show them.
   const review = deleting || !offers.length ? "" : folded && count ? suggestionNote(group) : suggestionList(group, count, now, options.suggestionFeedback ?? null);
   // In the spread layout each group wears its workload, which is what places it.
@@ -259,9 +259,14 @@ function newTypeTile(open: {draft: string} | null): string {
 }
 
 /** A task's card as the board draws it, for pages that list tasks of one type (a plugin's page). */
-export const boardTaskCard = (task: TaskItem, index: number, position: number, now = Date.now(), writing: SubtaskComposer | null = null) => taskCard(task, index, position, now, false, writing);
+export const boardTaskCard = (task: TaskItem, index: number, position: number, now = Date.now(), writing: SubtaskComposer | null = null) => taskCard(task, index, position, now, false, writing, false);
 
-function taskCard(task: TaskItem, index: number, position: number, now: number, added: boolean, writing: SubtaskComposer | null): string {
+/** The grip a task or subtask is dragged by (moves.ts); `step` is the subtask's path, as pathKey writes it. */
+const dragGrip = (index: number, step?: string) =>
+  `<span class="drag-grip" draggable="true" data-drag-task="${index}" ${step === undefined ? "" : `data-drag-step="${step}"`} title="${t("Drag to move it to another type, or onto a task or subtask")}" aria-hidden="true">${icons.grip}</span>`;
+
+/** A task's card. On the board (`movable`), the card and each of its subtasks can be dragged by a grip. */
+function taskCard(task: TaskItem, index: number, position: number, now: number, added: boolean, writing: SubtaskComposer | null, movable: boolean): string {
   const at = dueAt(task);
   const overdue = at !== null && at <= now;
   const progress = progressOf(task);
@@ -280,17 +285,17 @@ function taskCard(task: TaskItem, index: number, position: number, now: number, 
   // Without subtasks, a button beside the slider breaks the task down; from then on the subtasks set its progress.
   const adding = !!writing && !writing.edit;
   const breakDown = steps.length || adding ? "" : `<button type="button" class="subtask-start" data-subtask-open="${index}" aria-label="${e(t("Add subtasks to {task}", {task: task.description}))}" title="${t("Break it into subtasks. Progress then follows them.")}">${icons.subtaskAdd}</button>`;
-  return `<div class="${classes}" style="--i:${position}" ${at !== null ? `data-at="${at}" data-kind="task"` : ""}><div class="task-main"><button type="button" class="complete-button" data-task="${index}" data-operation="deleted" aria-label="${t("Complete {task}", {task: name})}" title="${t("Complete task")}">${icons.check}</button><h4><span class="task-title">${name}</span></h4></div><div class="task-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: task.priority})}</span>${importanceSlider(task, index)}<button class="text-button edit" type="button" data-task="${index}" data-operation="edit" aria-label="${t("Edit {task}", {task: name})}">${t("Edit")}</button></div>${timer}${deferred}${hooks.taskExtra?.(task, index) ?? ""}${steps.length || adding ? subtaskList(task, index, writing) : ""}<div class="task-progress-row">${progressControl(index, task, "task-progress")}${breakDown}</div><details class="task-more"><summary>${t("More options")}</summary>${timing}<button type="button" data-task="${index}" data-operation="cancelled">${t("Cancel · added by mistake")}</button><button type="button" data-task="${index}" data-operation="dropped">${t("Drop · no longer pursuing")}</button></details></div>`;
+  return `<div class="${classes}" style="--i:${position}" data-card="${index}" ${at !== null ? `data-at="${at}" data-kind="task"` : ""}><div class="task-main"><button type="button" class="complete-button" data-task="${index}" data-operation="deleted" aria-label="${t("Complete {task}", {task: name})}" title="${t("Complete task")}">${icons.check}</button><h4><span class="task-title">${name}</span></h4>${movable ? dragGrip(index) : ""}</div><div class="task-meta"><span class="priority p-${level}">${icons.flag} ${t("Importance {n}/10", {n: task.priority})}</span>${importanceSlider(task, index)}<button class="text-button edit" type="button" data-task="${index}" data-operation="edit" aria-label="${t("Edit {task}", {task: name})}">${t("Edit")}</button></div>${timer}${deferred}${hooks.taskExtra?.(task, index) ?? ""}${steps.length || adding ? subtaskList(task, index, writing, movable) : ""}<div class="task-progress-row">${progressControl(index, task, "task-progress")}${breakDown}</div><details class="task-more"><summary>${t("More options")}</summary>${timing}<button type="button" data-task="${index}" data-operation="cancelled">${t("Cancel · added by mistake")}</button><button type="button" data-task="${index}" data-operation="dropped">${t("Drop · no longer pursuing")}</button></details></div>`;
 }
 
 /** A task's checklist: check a subtask off, reword it, remove it, break it into smaller steps, or add another; the
  *  task's progress follows its smallest steps. */
-function subtaskList(task: TaskItem, index: number, writing: SubtaskComposer | null): string {
+function subtaskList(task: TaskItem, index: number, writing: SubtaskComposer | null, movable: boolean): string {
   const steps = task.subtasks ?? [];
   const editing = writing?.edit ? findStep(steps, writing.edit) : null;
   // A new smaller step goes under the subtask it was opened on, wherever that is now; once that is gone, at the end.
   const under = writing && !writing.edit ? (writing.parent ? findStep(steps, writing.parent) ?? [] : []) : null;
-  const where = {index, writing, editing: editing && pathKey(editing), under: under && pathKey(under)};
+  const where = {index, writing, editing: editing && pathKey(editing), under: under && pathKey(under), movable};
   const field = under?.length === 0
     ? newStepForm(index, [], writing!, steps.length ? t("Another subtask…") : t("First subtask…"), t("New subtask for {task}", {task: task.description}))
     : `<button type="button" class="subtask-add" data-subtask-open="${index}">${icons.plus}<span>${t("Add a subtask")}</span></button>`;
@@ -298,7 +303,7 @@ function subtaskList(task: TaskItem, index: number, writing: SubtaskComposer | n
   return `<div class="subtasks ${total && done === total ? "is-done" : ""}">${steps.length ? `<ul class="subtask-list" aria-label="${e(t("Subtasks of {task}", {task: task.description}))}">${stepItems(steps, [], where)}</ul>` : ""}${field}</div>`;
 }
 
-type StepPlace = {index: number; writing: SubtaskComposer | null; editing: string | null; under: string | null};
+type StepPlace = {index: number; writing: SubtaskComposer | null; editing: string | null; under: string | null; movable: boolean};
 
 /** The subtasks in one list, each followed by the smaller steps it was broken into, as deep as they go. */
 function stepItems(steps: readonly Subtask[], base: StepPath, where: StepPlace): string {
@@ -321,7 +326,7 @@ function stepItems(steps: readonly Subtask[], base: StepPath, where: StepPlace):
     const breakDown = path.length < DEPTH_LIMIT && !adding
       ? `<button type="button" class="subtask-split" data-subtask-open="${index}" data-under="${key}" aria-label="${e(t("Break the subtask {subtask} into smaller steps", {subtask: step.text}))}" title="${t("Break it into smaller steps")}">${icons.subtaskAdd}</button>`
       : "";
-    return `<li class="subtask ${state}" style="--s:${i}"><div class="subtask-row"><label class="subtask-label"><input type="checkbox" data-subtask="${index}" data-step="${key}" ${step.done ? "checked" : ""}><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="subtask-text">${e(step.text)}</span>${tally}</label><span class="subtask-actions">${breakDown}<button type="button" class="subtask-edit-button" data-subtask-edit-open="${index}" data-step="${key}" aria-label="${e(t("Edit the subtask {subtask}", {subtask: step.text}))}" title="${t("Edit")}">${icons.edit}</button><button type="button" class="subtask-remove" data-subtask-remove="${index}" data-step="${key}" aria-label="${e(t("Remove the subtask {subtask}", {subtask: step.text}))}" title="${t("Remove")}">${icons.close}</button></span></div>${nested}</li>`;
+    return `<li class="subtask ${state}" style="--s:${i}"><div class="subtask-row"><label class="subtask-label"><input type="checkbox" data-subtask="${index}" data-step="${key}" ${step.done ? "checked" : ""}><span class="subtask-box" aria-hidden="true">${icons.check}</span><span class="subtask-text">${e(step.text)}</span>${tally}</label><span class="subtask-actions">${where.movable ? dragGrip(index, key) : ""}${breakDown}<button type="button" class="subtask-edit-button" data-subtask-edit-open="${index}" data-step="${key}" aria-label="${e(t("Edit the subtask {subtask}", {subtask: step.text}))}" title="${t("Edit")}">${icons.edit}</button><button type="button" class="subtask-remove" data-subtask-remove="${index}" data-step="${key}" aria-label="${e(t("Remove the subtask {subtask}", {subtask: step.text}))}" title="${t("Remove")}">${icons.close}</button></span></div>${nested}</li>`;
   }).join("");
 }
 

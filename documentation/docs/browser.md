@@ -33,7 +33,7 @@ instead; see [LaunchX](advanced/launchx.md).
 
 | Area | Operations |
 | --- | --- |
-| Overview | **J mode:** see overdue and due-today counts, available high-importance tasks, habit progress, the current/next schedule blocks, nearest deadlines, the daily overview, and today's timeline. **P mode:** the tasks-by-type board, with the daily overview below it. In both modes, follow timers for today's timed tasks and for deadlines in their last 24 hours, with today's timed work as one progress bar; search all tasks grouped by type; lay the groups out compactly or spread by workload; add a task right inside its group or from **New task**; add, rename, or delete task types; fold the groups into summaries; set each task's progress or break it into subtasks; make a task timed; edit, complete, cancel, or drop tasks |
+| Overview | **J mode:** see overdue and due-today counts, available high-importance tasks, habit progress, the current/next schedule blocks, nearest deadlines, the daily overview, and today's timeline. **P mode:** the tasks-by-type board, with the daily overview below it. In both modes, follow timers for today's timed tasks and for deadlines in their last 24 hours, with today's timed work as one progress bar; search all tasks grouped by type; lay the groups out compactly or spread by workload; add a task right inside its group or from **New task**; add, rename, or delete task types; fold the groups into summaries; set each task's progress or break it into subtasks; drag tasks and subtasks into another type, task, or subtask; make a task timed; edit, complete, cancel, or drop tasks |
 | Schedule | View today's timeline; see and clear today's plan; get the agent plugin install commands and example prompts; download the schedule PDF |
 | Routines & deadlines | Record today's habits; plan deadlines and repeating events on an interactive year calendar (click a day to add, repeat weekly, every two weeks, or monthly, choose a marker color, drag to reschedule, and optionally show AI conference dates); add, edit, and remove deadlines with shared task types and urgency labels |
 | Activity | Scroll a timeline tree of completed, cancelled, and dropped tasks, or switch to a gallery; filter, search, and use the daily rhythm grid; hover over any task for its story; open the weekly overview to compare a week with earlier weeks |
@@ -392,6 +392,25 @@ subtask broken into three steps weighs as three: with **Outline** done and
 **Draft** broken into **Intro**, **Body**, and **Conclusion**, one of four is
 done, 25%. Removing a subtask removes its smaller steps with it, and **Undo**
 brings them all back.
+
+To move a task or a subtask, drag it by its grip: the dots at the end of a
+card's title, or the first of the buttons in a subtask's row. While you drag,
+the place under the pointer lights up and a label beside the pointer says what
+a drop there would do, or why it can't go there.
+
+- **On another group**, or on a type on the shelf below the board, a task moves
+  to that type and keeps everything else. A subtask becomes a task of its own
+  in that type (its own group works too), as important as the task it came
+  from, with its smaller steps as its subtasks. Its wording can't be that of a
+  task you already have.
+- **On a task**, the task or subtask becomes that task's last subtask; **on a
+  subtask**, the last of its smaller steps. A task brings its subtasks along as
+  smaller steps and is checked if it was at 100%; its importance, finish time,
+  and deferral don't carry over. Five levels and 100 subtasks per task still
+  apply.
+
+**Undo** in the notice puts everything back as it was, as long as nothing you
+moved has changed since.
 
 A **timed task** has a time it should be finished by. Click the clock in a
 group's **Add a task** form, turn on **Timed task** in the task form (**New

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boardGroups, boardOrder, groupTasks } from "./board";
 import { renderApp } from "./render";
+import { stepAt } from "./subtasks";
 import type { BridgeClient, Snapshot, Subtask, SuggestionItem, TaskItem } from "./types";
 
 const task = (description: string, priority: number, type: string, extra: Partial<TaskItem> = {}): TaskItem =>
@@ -54,6 +55,12 @@ beforeEach(() => {
       const item = data.tasks.find(entry => entry.description === payload.description)!;
       item.subtasks = structuredClone(payload.subtasks as Subtask[]);
       return {description: item.description, subtasks: item.subtasks};
+    }
+    if (command === "task_move") {
+      const item = data.tasks.find(entry => entry.description === payload.description)!;
+      const path = payload.path as number[] | undefined;
+      if (payload.type && !path) item.type = String(payload.type);
+      return {moved: path ? stepAt(item.subtasks, path)!.text : item.description, undo: {token: "move"}};
     }
     if (command === "task_type_save") {
       const id = payload.id ? String(payload.id) : String(Math.max(...Object.keys(data.taskTypes).map(Number)) + 1);
@@ -819,6 +826,131 @@ describe("subtasks", () => {
     await flush(); await flush(); await flush();
     const commands = send.mock.calls.map(([command]) => command).filter(command => command === "task_subtasks" || command === "task_delete");
     expect(commands).toEqual(["task_subtasks", "task_delete"]);
+  });
+});
+
+describe("dragging tasks and subtasks", () => {
+  const card = (name: string) => [...root.querySelectorAll<HTMLElement>("#board-area .task-card")].find(el => el.querySelector("h4")?.textContent === name)!;
+  const row = (name: string, step: string) => card(name).querySelector(`input[data-subtask][data-step="${step}"]`)!.closest<HTMLElement>(".subtask-row")!;
+  const fire = (target: Element, type: string) => { const event = new Event(type, {bubbles: true, cancelable: true}); target.dispatchEvent(event); return event; };
+  /** Pick up a task by the grip on its card, or a subtask by the one in its row. */
+  const grab = (name: string, step?: string) => fire(card(name).querySelector(step === undefined ? ".task-main [data-drag-task]" : `[data-drag-step="${step}"]`)!, "dragstart");
+  /** Drag over a place: whether it takes the drop. */
+  const over = (target: Element) => fire(target, "dragover").defaultPrevented;
+  /** What the label beside the pointer says, while it shows. */
+  const hint = () => root.querySelector<HTMLElement>(".drop-label:not([hidden])")?.textContent;
+  const lit = () => [...root.querySelectorAll(".drop-ok, .drop-no")];
+  const idle = async () => { for (let i = 0; i < 12; i++) await flush(); };
+  const notice = () => root.querySelector("#notice .notice-text")?.textContent;
+  // A save an earlier test left waiting would land in this test's data, so let it land first, then start afresh.
+  beforeEach(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    data = structuredClone(snapshot);
+  });
+
+  it("moves a task to another type, and Undo moves it back", async () => {
+    await renderApp(root, client);
+    expect(card("Read paper").querySelector(".task-main [data-drag-task]")?.getAttribute("draggable")).toBe("true");
+    grab("Read paper");
+    // Its own group and its own card can't take it.
+    expect(over(group("Reading").querySelector("h3")!)).toBe(false);
+    expect(over(card("Read paper"))).toBe(false);
+    expect(lit()).toEqual([]);
+    // Another group can, and says so; a card in it would take it as a subtask instead.
+    const heading = group("Writing").querySelector("h3")!;
+    expect(over(heading)).toBe(true);
+    expect(group("Writing").classList.contains("drop-ok")).toBe(true);
+    expect(hint()).toBe("Move to Writing");
+    expect(over(card("Draft essay"))).toBe(true);
+    expect(lit()).toEqual([card("Draft essay")]);
+    expect(hint()).toBe("Make it a subtask of “Draft essay”");
+    // A group kept for a type that was deleted takes nothing.
+    expect(over(group("Retired"))).toBe(false);
+    over(heading);
+    fire(heading, "drop");
+    expect(lit()).toEqual([]);
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", type: "2"});
+    expect([...group("Writing").querySelectorAll("h4")].map(el => el.textContent)).toEqual(["Draft essay", "Read paper"]);
+    expect(card("Read paper").classList.contains("just-added")).toBe(true);
+    expect(notice()).toBe("Moved “Read paper” to Writing.");
+    click("[data-notice-undo]");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move_undo", {token: "move"});
+    expect(notice()).toBe("“Read paper” is back where it was.");
+  });
+
+  it("moves a subtask under another task's subtask, or makes it a task of its own", async () => {
+    data.tasks[3].subtasks = [{text: "Skim", done: false}, {text: "Take notes", done: false}];
+    data.tasks[1].subtasks = [{text: "Write tests", done: true}];
+    await renderApp(root, client);
+    grab("Read paper", "1");
+    expect(root.querySelector("#board-area")?.classList.contains("is-dragging")).toBe(false);
+    await flush();
+    expect(root.querySelector("#board-area")?.classList.contains("is-dragging")).toBe(true);
+    expect(row("Read paper", "1").closest(".subtask")?.classList.contains("is-dragged")).toBe(true);
+    expect(over(row("Refactor parser", "0").querySelector(".subtask-text")!)).toBe(true);
+    expect(hint()).toBe("Make it a smaller step of “Write tests”");
+    // Its own row, and its own task's list where it already is, can't take it; a sibling can.
+    expect(over(row("Read paper", "1"))).toBe(false);
+    expect(over(card("Read paper").querySelector("h4")!)).toBe(false);
+    expect(over(row("Read paper", "0"))).toBe(true);
+    over(row("Refactor parser", "0"));
+    fire(row("Refactor parser", "0"), "drop");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", path: [1], into: "Refactor parser", under: [0]});
+    expect(notice()).toBe("“Take notes” is now a subtask of “Write tests”.");
+
+    // On a type, even its own task's, a subtask becomes a task of its own.
+    grab("Read paper", "0");
+    expect(over(group("Reading").querySelector("h3")!)).toBe(true);
+    expect(hint()).toBe("Make it a task in Reading");
+    const shelf = group("Exercise");
+    expect(over(shelf)).toBe(true);
+    expect(hint()).toBe("Make it a task in Exercise");
+    fire(shelf, "drop");
+    await idle();
+    expect(send).toHaveBeenCalledWith("task_move", {description: "Read paper", path: [0], type: "4"});
+    expect(notice()).toBe("“Skim” is now a task in Exercise.");
+  });
+
+  it("says why a place can't take what is dragged, and drops nothing there", async () => {
+    const nest = (levels: number): Subtask[] => levels ? [{text: `Level ${6 - levels}`, done: false, subtasks: nest(levels - 1)}] : [];
+    data.tasks[1].subtasks = nest(5);
+    data.tasks[3].subtasks = [{text: "Fix build", done: false, subtasks: [{text: "Find the cause", done: false}]}];
+    await renderApp(root, client);
+    grab("Read paper", "0");
+    // Not into its own smaller steps.
+    expect(over(row("Read paper", "0.0"))).toBe(false);
+    expect(lit()).toEqual([]);
+    // Not deeper than five levels: it would take two more below level 4.
+    expect(over(row("Refactor parser", "0.0.0.0"))).toBe(false);
+    expect(row("Refactor parser", "0.0.0.0").classList.contains("drop-no")).toBe(true);
+    expect(root.querySelector(".drop-label")?.classList.contains("is-blocked")).toBe(true);
+    expect(hint()).toBe("Too deep: subtasks go 5 levels down");
+    expect(over(row("Refactor parser", "0.0.0"))).toBe(true);
+    // Not as a task whose name is taken.
+    expect(over(group("Coding"))).toBe(false);
+    expect(hint()).toBe("“Fix build” is already a task");
+    fire(group("Coding"), "drop");
+    await idle();
+    expect(send).not.toHaveBeenCalledWith("task_move", expect.anything());
+    expect(lit()).toEqual([]);
+    expect(hint()).toBeUndefined();
+    // Letting go anywhere else ends the drag too.
+    grab("Read paper");
+    over(group("Writing"));
+    fire(card("Read paper").querySelector("[data-drag-task]")!, "dragend");
+    expect(lit()).toEqual([]);
+    expect(root.querySelector(".is-dragged")).toBeNull();
+    expect(over(group("Writing"))).toBe(false);
+  });
+
+  it("puts a grip on every task card, but none on suggestions", async () => {
+    data.suggestions = [{id: "1", agent: "Claude", description: "Try a new paper", priority: 5, type: "3", typeName: "Reading", reason: "", due: null, alarmFrom: null}] as SuggestionItem[];
+    await renderApp(root, client);
+    expect(root.querySelector(".suggestion [data-drag-task]")).toBeNull();
+    expect(root.querySelectorAll("#board-area .task-card [data-drag-task]")).toHaveLength(root.querySelectorAll("#board-area .task-card").length);
   });
 });
 
